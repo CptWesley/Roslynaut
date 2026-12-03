@@ -12,6 +12,8 @@
     <RollForward>Major</RollForward>
     <Version>0.4.2</Version>
     <PackageReleaseNotes>
+- Loading a solution builds a project once more, on its own, when its design-time build throws while the projects build in parallel, as Buildalyzer now and then does. The whole load failed, and the tool call with it.
+- A tool that fails with an AggregateException holding one exception, as parallel code throws, reports that exception's type and message. It reported "AggregateException: One or more errors occurred." with the cause in parentheses.
 - diagnostics gives the location of the diagnostics that analyzers report in files that are not C# code, such as additional files, a .globalconfig or the project file: the file, line, column and the line's text. It gave them none, and reported those with the same message as one, such as a warning about four files once.
 - diagnostics with the filePath of such a file, such as a .globalconfig, returns the diagnostics in it. It ignored the path and returned those of the whole solution.
 - fix_all, code_actions and apply_code_action fix the diagnostics in such files with the fixes of the project's analyzer packages, such as DotNetProjectFile.Analyzers' for a trailing comma in a .globalconfig, also when the fix has no fix-all of its own, and write the files. fix_all said there were no such diagnostics to fix, and code_actions took C# files only.

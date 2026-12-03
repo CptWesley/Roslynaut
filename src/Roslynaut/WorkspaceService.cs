@@ -675,9 +675,7 @@ public sealed class WorkspaceService
         var pending = (isSolution ? manager.Projects.Keys.Select(Path.GetFullPath) : [path]).Where(seen.Add).ToList();
         while (pending.Count > 0)
         {
-            var built = pending.AsParallel()
-                .Select(project => (Path: project, Build: Build(manager.GetProject(IOPath.Parse(project)), options, settings.TargetFramework)))
-                .ToList();
+            var built = BuildAll(pending, project => Build(manager.GetProject(IOPath.Parse(project)), options, settings.TargetFramework));
             foreach (var (project, (_, projectErrors)) in built.Where(project => project.Build.Result is not { CompilerArguments.Length: > 0 } && LanguageOf(project.Path) is not null))
                 errors[project] = projectErrors.Count > 0 ? projectErrors : [SdkProblemOf(project) ?? "The design-time build gave no compiler command line."];
 
@@ -833,6 +831,28 @@ public sealed class WorkspaceService
                 .Select(file => AnalyzerReferenceTo(file, loader, warnings)))
             .WithDefaultNamespace(result.GetProperty("RootNamespace"));
     }
+
+    /// <summary>
+    /// Builds the projects in parallel. Buildalyzer is not wholly thread-safe there (Buildalyzer#138), so a build that throws gets one more go
+    /// once the others are done, on its own; one that throws again fails the load with its own exception, not PLINQ's AggregateException.
+    /// </summary>
+    internal static List<(string Path, T Build)> BuildAll<T>(IReadOnlyList<string> projects, Func<string, T> build) =>
+    [
+        .. projects.AsParallel()
+            .Select(project =>
+            {
+                try
+                {
+                    return (Path: project, Built: true, Build: build(project));
+                }
+                catch (Exception)
+                {
+                    return (Path: project, Built: false, Build: default(T)!);
+                }
+            })
+            .ToList()
+            .Select(attempt => (attempt.Path, attempt.Built ? attempt.Build : build(attempt.Path))),
+    ];
 
     /// <summary>
     /// Builds a project for the chosen target framework if it has that one, else for its first. Buildalyzer builds without one, and then a

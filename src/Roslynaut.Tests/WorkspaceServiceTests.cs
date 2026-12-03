@@ -144,6 +144,33 @@ public class WorkspaceLoadErrorTests
     }
 }
 
+// Buildalyzer's parallel builds can throw now and then; the load should neither fail on that nor report PLINQ's AggregateException.
+public class BuildAllTests
+{
+    [Test]
+    public void BuildAll_ABuildThatThrowsOnce_IsBuiltAgain()
+    {
+        var attempts = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
+
+        var built = WorkspaceService.BuildAll(["A", "B", "C"], project =>
+            attempts.AddOrUpdate(project, 1, (_, count) => count + 1) == 1 && project == "B"
+                ? throw new ArgumentException("Destination array was not long enough.")
+                : project.ToLowerInvariant());
+
+        built.Should().BeEquivalentTo([("A", "a"), ("B", "b"), ("C", "c")]);
+        attempts.Should().BeEquivalentTo(new Dictionary<string, int> { ["A"] = 1, ["B"] = 2, ["C"] = 1 });
+    }
+
+    [Test]
+    public void BuildAll_ABuildThatThrowsAgain_ThrowsItsOwnException()
+    {
+        var act = () => WorkspaceService.BuildAll(["A", "B"], project =>
+            project == "B" ? throw new InvalidOperationException("Broken.") : project);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("Broken.");
+    }
+}
+
 [NonParallelizable]
 public class WorkspaceOptionsTests
 {
