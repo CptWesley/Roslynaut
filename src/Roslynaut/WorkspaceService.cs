@@ -89,11 +89,33 @@ public sealed class WorkspaceService
         }
     }
 
+    /// <inheritdoc cref="GetTextDocumentAsync(Solution, string, CancellationToken)"/>
+    public async Task<TextDocument> GetTextDocumentAsync(string projectPath, string filePath, CancellationToken cancellationToken = default)
+    {
+        var loaded = await GetAsync(projectPath);
+        try
+        {
+            return await GetTextDocumentAsync(loaded.Solution, filePath, cancellationToken);
+        }
+        catch (McpException e) when (loaded.LoadErrors.Count > 0)
+        {
+            throw new McpException(e.Message + loaded.LoadErrorNote);
+        }
+    }
+
+    /// <summary>
+    /// A file of the solution to fix diagnostics in: C# code that can be edited, or else a file analyzers read, such as an additional file or a
+    /// global config.
+    /// </summary>
+    public static async Task<TextDocument> GetTextDocumentAsync(Solution solution, string filePath, CancellationToken cancellationToken) =>
+        TextDocumentOf(solution, filePath) is { } document and not Document ? document : Editable(await GetDocumentAsync(solution, filePath, cancellationToken));
+
     /// <summary>A document of the solution by its path; or a source generator's, by the path that locations in it give, which is not on disk.</summary>
     public static async Task<Document> GetDocumentAsync(Solution solution, string filePath, CancellationToken cancellationToken)
     {
-        if (solution.GetDocumentIdsWithFilePath(Path.GetFullPath(filePath)).FirstOrDefault() is { } id)
-            return solution.GetDocument(id)!;
+        // The path's ids include those of additional files and analyzer configs, which are no Documents.
+        if (solution.GetDocumentIdsWithFilePath(Path.GetFullPath(filePath)).Select(solution.GetDocument).OfType<Document>().FirstOrDefault() is { } document)
+            return document;
 
         // ponytail: the paths are relative, so one generator's file in several projects has one path, and the first project's wins; give each
         // project a GeneratedFilesOutputDirectory of its own if that matters.
@@ -106,8 +128,24 @@ public sealed class WorkspaceService
             }
         }
 
-        throw new McpException($"'{filePath}' is not part of the loaded project or solution.");
+        throw new McpException(TextDocumentOf(solution, filePath) is null
+            ? $"'{filePath}' is not part of the loaded project or solution."
+            : $"'{filePath}' is not C# code but a file the analyzers read; this tool works on C# files.");
     }
+
+    /// <summary>
+    /// A document of the solution by its path, of any kind: C# code first, else an additional file, else an analyzer config, such as a
+    /// .globalconfig, which analyzers can report diagnostics in too. Null if the solution has none.
+    /// </summary>
+    public static TextDocument? TextDocumentOf(Solution solution, string filePath)
+    {
+        var documents = solution.GetDocumentIdsWithFilePath(Path.GetFullPath(filePath)).Select(id => TextDocumentOf(solution, id)).OfType<TextDocument>().ToList();
+        return documents.OfType<Document>().FirstOrDefault() ?? documents.OfType<AdditionalDocument>().FirstOrDefault() ?? documents.FirstOrDefault();
+    }
+
+    /// <summary>A document of the solution of any kind by its id, as Roslyn's own Solution.GetTextDocument, which is internal, gives it.</summary>
+    public static TextDocument? TextDocumentOf(Solution solution, DocumentId id) =>
+        solution.GetDocument(id) ?? solution.GetAdditionalDocument(id) ?? (TextDocument?)solution.GetAnalyzerConfigDocument(id);
 
     /// <summary>The document, if code can be edited in it: not a source generator's output.</summary>
     public static Document Editable(Document document) => document is SourceGeneratedDocument
@@ -150,13 +188,15 @@ public sealed class WorkspaceService
     /// </summary>
     public static async Task<IReadOnlyList<string>> WriteChangesAsync(Solution before, Solution after, CancellationToken cancellationToken)
     {
-        var writes = new List<(string Path, string Text, Document? Original)>();
+        var writes = new List<(string Path, string Text, TextDocument? Original)>();
         var removals = new List<Document>();
         foreach (var project in after.GetChanges(before).GetProjectChanges())
         {
-            foreach (var id in project.GetChangedDocuments().Concat(project.GetAddedDocuments()))
+            // Code fixes for analyzers' diagnostics in them can change additional files and analyzer configs too.
+            foreach (var id in project.GetChangedDocuments().Concat(project.GetAddedDocuments())
+                .Concat(project.GetChangedAdditionalDocuments()).Concat(project.GetChangedAnalyzerConfigDocuments()))
             {
-                var (original, document) = (before.GetDocument(id), after.GetDocument(id)!);
+                var (original, document) = (TextDocumentOf(before, id), TextDocumentOf(after, id)!);
                 var path = original?.FilePath is { } oldPath
                     ? Path.Combine(Path.GetDirectoryName(oldPath)!, document.Name)
                     : document.FilePath ?? (project.NewProject.FilePath is { } projectPath ? Path.Combine([Path.GetDirectoryName(projectPath)!, .. document.Folders, document.Name]) : null);
@@ -177,7 +217,7 @@ public sealed class WorkspaceService
         try
         {
             // Another edit, or an editor, may have written the files since the snapshot was taken; writing would undo what it wrote.
-            foreach (var original in writes.Select(write => write.Original).OfType<Document>().Concat(removals).Where(document => document.FilePath is not null))
+            foreach (var original in writes.Select(write => write.Original).OfType<TextDocument>().Concat(removals).Where(document => document.FilePath is not null))
             {
                 if (!File.Exists(original.FilePath) || !Read(original.FilePath!).ContentEquals(await original.GetTextAsync(cancellationToken)))
                     throw new McpException($"'{original.FilePath}' changed after this edit read it, as by another edit or an editor at the same time, so nothing was written: try again.");
@@ -576,7 +616,7 @@ public sealed class WorkspaceService
     // From a stream, so the text gets an encoding: compilations cannot emit debug information without one. Sharing writes, so that reading a
     // file does not keep an edit or an editor from writing it; a write while reading changes the file again, which the watchers report.
     // ponytail: a project's CodePage property, which changes what the compiler falls back on, is not read.
-    private static SourceText Read(string file)
+    internal static SourceText Read(string file)
     {
         using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         try

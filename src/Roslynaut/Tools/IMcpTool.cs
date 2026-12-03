@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Text;
 
 namespace Roslynaut.Tools;
 
@@ -38,6 +39,17 @@ public sealed record SourceLocation(string FilePath, int Line, int Column, strin
         var start = location.GetLineSpan().StartLinePosition;
         var text = location.SourceTree!.GetText().Lines[start.Line].ToString().Trim();
         return new(location.SourceTree.FilePath, start.Line + 1, start.Character + 1, text);
+    }
+
+    /// <summary>
+    /// A location in a file that is not C# code, as analyzers report diagnostics in additional files, global configs and project files; with
+    /// the line of the file's text, if that is at hand.
+    /// </summary>
+    public static SourceLocation From(FileLinePositionSpan span, SourceText? text)
+    {
+        var start = span.StartLinePosition;
+        var line = text is not null && start.Line < text.Lines.Count ? text.Lines[start.Line].ToString().Trim() : "";
+        return new(span.Path, start.Line + 1, start.Character + 1, line);
     }
 }
 

@@ -28,20 +28,23 @@ public sealed class CodeActionService
     private readonly ConcurrentDictionary<Assembly, Providers> _providers = new();
     private int _lastId;
 
-    public async Task<List<CodeActionEntry>> FindAsync(Document document, TextSpan span, CancellationToken cancellationToken)
+    /// <param name="document">C# code; or a file analyzers read, such as an additional file or a global config, which only has fixes.</param>
+    public async Task<List<CodeActionEntry>> FindAsync(TextDocument document, TextSpan span, CancellationToken cancellationToken)
     {
         var providers = ProvidersOf(document.Project).ToList();
 
         var found = new List<(CodeAction Action, string? DiagnosticId)>();
-        var diagnostics = await DiagnosticsTool.GetAsync(document.Project, document, analyzers: true, cancellationToken);
-        foreach (var diagnostic in diagnostics.Where(diagnostic => diagnostic.Location.SourceSpan.IntersectsWith(span)))
+        foreach (var diagnostic in (await DiagnosticsOfAsync(document, cancellationToken)).Where(diagnostic => diagnostic.Location.SourceSpan.IntersectsWith(span)))
         {
             foreach (var fixer in providers.SelectMany(provider => provider.Fixers).Where(fixer => fixer.FixableDiagnosticIds.Contains(diagnostic.Id)))
                 await Try(fixer.RegisterCodeFixesAsync(new CodeFixContext(document, diagnostic, (action, _) => found.Add((action, diagnostic.Id)), cancellationToken)));
         }
 
-        foreach (var refactoring in providers.SelectMany(provider => provider.Refactorings))
-            await Try(refactoring.ComputeRefactoringsAsync(new CodeRefactoringContext(document, span, action => found.Add((action, null)), cancellationToken)));
+        if (document is Document code)
+        {
+            foreach (var refactoring in providers.SelectMany(provider => provider.Refactorings))
+                await Try(refactoring.ComputeRefactoringsAsync(new CodeRefactoringContext(code, span, action => found.Add((action, null)), cancellationToken)));
+        }
 
         var actions = _actions.GetOrCreateValue(document.Project.Solution);
         return
@@ -88,15 +91,42 @@ public sealed class CodeActionService
     /// The solution with every diagnostic of an id fixed at once, in a document or in the whole solution, by the first provider that can.
     /// </summary>
     /// <param name="title">Which of the fixes for the diagnostic to apply, when there are several; the first otherwise.</param>
+    /// <param name="document">C# code; or a file analyzers read, such as an additional file or a global config.</param>
     public async Task<(string Title, Solution Changed)> FixAllAsync(
-        Solution solution, Document? document, string diagnosticId, string? title, CancellationToken cancellationToken)
+        Solution solution, TextDocument? document, string diagnosticId, string? title, CancellationToken cancellationToken)
     {
-        var diagnostics = new List<Diagnostic>();
-        foreach (var project in document is null ? solution.Projects : [document.Project])
-            diagnostics.AddRange((await DiagnosticsTool.GetAsync(project, document, analyzers: true, cancellationToken)).Where(diagnostic => diagnostic.Id == diagnosticId));
+        var diagnostics = document is null ? [] : await DiagnosticsOfAsync(document, cancellationToken, diagnosticId);
+        foreach (var project in document is null ? solution.Projects : [])
+            diagnostics.AddRange((await DiagnosticsTool.GetAsync(project, null, analyzers: true, cancellationToken)).Where(diagnostic => diagnostic.Id == diagnosticId));
 
-        var first = diagnostics.FirstOrDefault(diagnostic => diagnostic.Location.IsInSource)
-            ?? throw new McpException($"There are no {diagnosticId} diagnostics to fix.");
+        // Analyzers report diagnostics in additional files, global configs and project files as in a file of no syntax tree.
+        var inCode = diagnostics.Where(diagnostic => diagnostic.Location.IsInSource).ToList();
+        var inFiles = diagnostics.Where(diagnostic => diagnostic.Location.Kind == LocationKind.ExternalFile).ToList();
+        if (inCode.Count == 0 && inFiles.Count == 0)
+            throw new McpException($"There are no {diagnosticId} diagnostics to fix.");
+
+        var fixedCode = inCode.Count == 0 ? null : await FixAllInCodeAsync(solution, document as Document, inCode, diagnosticId, title, cancellationToken);
+        var fixedFiles = inFiles.Count == 0 ? null : await FixEachInFilesAsync(solution, fixedCode?.Changed ?? solution, inFiles, title, cancellationToken);
+        return fixedFiles is { } files ? (fixedCode?.Title ?? files.Title, files.Changed)
+            : fixedCode ?? throw new McpException($"No fix can fix all {diagnosticId} diagnostics{(title is null ? "" : $" as '{title}'")}.");
+    }
+
+    /// <summary>
+    /// The diagnostics of a document: of C# code, those of its syntax tree; of a file analyzers read, those its project's analyzers report in it.
+    /// </summary>
+    private static async Task<List<Diagnostic>> DiagnosticsOfAsync(TextDocument document, CancellationToken cancellationToken, string? diagnosticId = null)
+    {
+        var diagnostics = document is Document code
+            ? await DiagnosticsTool.GetAsync(document.Project, code, analyzers: true, cancellationToken)
+            : (await DiagnosticsTool.GetAsync(document.Project, null, analyzers: true, cancellationToken)).Where(diagnostic => DiagnosticsTool.IsIn(diagnostic, document.FilePath!)).ToList();
+        return diagnosticId is null ? diagnostics : [.. diagnostics.Where(diagnostic => diagnostic.Id == diagnosticId)];
+    }
+
+    /// <summary>Fixes all diagnostics in C# code at once with the fix-all provider of the first fixer that has one and can.</summary>
+    private async Task<(string Title, Solution Changed)?> FixAllInCodeAsync(
+        Solution solution, Document? document, List<Diagnostic> diagnostics, string diagnosticId, string? title, CancellationToken cancellationToken)
+    {
+        var first = diagnostics[0];
         var firstDocument = solution.GetDocument(first.Location.SourceTree)!;
         foreach (var fixer in ProvidersOf(firstDocument.Project).SelectMany(provider => provider.Fixers).Where(fixer => fixer.FixableDiagnosticIds.Contains(diagnosticId)))
         {
@@ -126,11 +156,91 @@ public sealed class CodeActionService
                 return (chosenTitle, changed);
         }
 
-        throw new McpException($"No fix can fix all {diagnosticId} diagnostics{(title is null ? "" : $" as '{title}'")}.");
+        return null;
     }
 
+    /// <summary>
+    /// Fixes diagnostics in files that are not C# code, such as additional files and global configs, one by one against the original snapshot,
+    /// and merges the fixes' text changes into <paramref name="changed"/>: Roslyn's fix-all providers only take C# documents, and fixers for such
+    /// files often have none. A change that overlaps one taken already is left out, as is a file that <paramref name="changed"/> changed already.
+    /// </summary>
+    private async Task<(string Title, Solution Changed)?> FixEachInFilesAsync(
+        Solution original, Solution changed, List<Diagnostic> diagnostics, string? title, CancellationToken cancellationToken)
+    {
+        string? chosenTitle = null;
+        var edits = new Dictionary<DocumentId, List<TextChange>>();
+        foreach (var diagnostic in diagnostics)
+        {
+            if (diagnostic.Location.GetLineSpan().Path is not { Length: > 0 } path || WorkspaceService.TextDocumentOf(original, path) is not { } document)
+                continue;
+
+            foreach (var fixer in ProvidersOf(document.Project).SelectMany(provider => provider.Fixers).Where(fixer => fixer.FixableDiagnosticIds.Contains(diagnostic.Id)))
+            {
+                var actions = new List<CodeAction>();
+                try
+                {
+                    await fixer.RegisterCodeFixesAsync(new CodeFixContext(document, diagnostic, (action, _) => actions.Add(action), cancellationToken));
+                }
+                catch (Exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    continue;
+                }
+
+                // The fix the first diagnostic got, for every other one.
+                var wanted = title ?? chosenTitle;
+                if (actions.SelectMany(action => Flatten(action, "")).FirstOrDefault(action => wanted is null || action.Title == wanted) is not ({ } chosen, var chosenActionTitle)
+                    || (await chosen.GetOperationsAsync(cancellationToken)).OfType<ApplyChangesOperation>().LastOrDefault()?.ChangedSolution is not { } fixedSolution)
+                    continue;
+
+                chosenTitle ??= chosenActionTitle;
+                foreach (var project in fixedSolution.GetChanges(original).GetProjectChanges())
+                {
+                    foreach (var id in project.GetChangedDocuments().Concat(project.GetChangedAdditionalDocuments()).Concat(project.GetChangedAnalyzerConfigDocuments()))
+                    {
+                        var changes = (await WorkspaceService.TextDocumentOf(fixedSolution, id)!.GetTextAsync(cancellationToken))
+                            .GetTextChanges(await WorkspaceService.TextDocumentOf(original, id)!.GetTextAsync(cancellationToken));
+                        (edits.TryGetValue(id, out var list) ? list : edits[id] = []).AddRange(changes);
+                    }
+                }
+
+                break;
+            }
+        }
+
+        if (chosenTitle is null)
+            return null;
+
+        foreach (var (id, changes) in edits)
+        {
+            var before = await WorkspaceService.TextDocumentOf(original, id)!.GetTextAsync(cancellationToken);
+            if (WorkspaceService.TextDocumentOf(changed, id) is not { } current || !(await current.GetTextAsync(cancellationToken)).ContentEquals(before))
+                continue;
+
+            var merged = new List<TextChange>();
+            foreach (var change in changes.Distinct().OrderBy(change => change.Span.Start).ThenBy(change => change.Span.End))
+            {
+                if (merged is [.., var last] && change.Span.Start < last.Span.End)
+                    continue;
+                merged.Add(change);
+            }
+
+            var text = before.WithChanges(merged);
+            changed = current switch
+            {
+                Document => changed.WithDocumentText(id, text),
+                AdditionalDocument => changed.WithAdditionalDocumentText(id, text),
+                _ => changed.WithAnalyzerConfigDocumentText(id, text),
+            };
+        }
+
+        return (chosenTitle, changed);
+    }
+
+    // An in-memory reference, as tests add, has no assembly of its own: its analyzers' assemblies stand for it.
     private IEnumerable<Providers> ProvidersOf(Project project) =>
-        Features.Concat(project.AnalyzerReferences.OfType<AnalyzerFileReference>().Select(reference => reference.GetAssembly()))
+        Features.Concat(project.AnalyzerReferences.SelectMany(reference => reference is AnalyzerFileReference file
+                ? [file.GetAssembly()]
+                : reference.GetAnalyzersForAllLanguages().Select(analyzer => analyzer.GetType().Assembly)))
             .Distinct()
             .Select(assembly => _providers.GetOrAdd(assembly, Discover));
 

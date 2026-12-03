@@ -10,20 +10,12 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>roslynaut</ToolCommandName>
     <RollForward>Major</RollForward>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <PackageReleaseNotes>
-- decompile, assembly_asm, symbol_asm (without pgoWorkload) and type_layout keep their results in a cache under %TEMP%/Roslynaut/Cache, by the content of the assembly and of the assemblies, .deps.json and .runtimeconfig.json next to it (or the dependencies of code compiled from source), and for listings the runtime that compiles them. A later call for the same code, from this or another server, answers at once instead of decompiling again or starting the JIT host.
-- --install run through dnx registers dotnet dnx with the version that runs (such as Roslynaut@0.4.0 --yes), which downloads it again when the NuGet caches were cleared. It registered the copy in the NuGet packages folder, which clearing the caches deleted, so the agent could no longer start the server or its hooks.
-- --install on Windows writes the paths of its commands with forward slashes. Agents that run a command through a shell, as Claude Code runs its hooks through Git Bash, read the backslashes as escapes, and the hooks failed.
-- The server leaves out the tools that cannot work, and says why on standard error: evaluate and benchmark without ROSLYNAUT_ALLOW_EVALUATE=true, and the debug tools without netcoredbg. Agents saw them, and calling them failed.
-- --install with --enable-tools or --disable-tools registers the server with those options, so the agent gets only those tools. It registered all tools.
-- --install with --no-hooks registers the server alone: Claude Code gets no hooks and OpenCode no plugin, and those an earlier installation added are removed. The other agents get no hook either way.
-- The server instructions fit in the 4,000 characters Claude Code keeps of them. It cut them off after the packages tools, so agents lacked the guidance for the profiling, memory, process, debugger and quality tools.
-- Tool schemas take about 7% less of agents' context: optional parameters leave null out of their types and defaults, and the symbol path description they share is shorter.
-- The Claude Code hooks give each hint once per session, and again after it starts anew or compacts. They repeated it on every read, grep or edit of C# code.
-- --tool-descriptions and --field-descriptions serve the tools' descriptions or their parameters' in full, as their first sentence (short), in caveman style (terse, keeping identifiers and search keywords) or not at all (none), for less of agents' context, and the new tool explain_tool gives them in full for the tools an agent calls. --install registers the server with them.
-- definition and signature_help expand &lt;inheritdoc/&gt; in the documentation they return: with its cref, path, or the member the symbol overrides or implements, its base types and interfaces. An undocumented method, property or event that overrides or implements another gets that one's documentation. They returned the tag as it was, and nothing for an undocumented override or implementation.
-- symbol_source, definition and the other tools that download PDBs try a symbol server again on a later call when it answered with a server error or throttling. They took that answer as the server lacking the PDB, and until the server restarted said the assembly had no PDB.
+- diagnostics gives the location of the diagnostics that analyzers report in files that are not C# code, such as additional files, a .globalconfig or the project file: the file, line, column and the line's text. It gave them none, and reported those with the same message as one, such as a warning about four files once.
+- diagnostics with the filePath of such a file, such as a .globalconfig, returns the diagnostics in it. It ignored the path and returned those of the whole solution.
+- fix_all, code_actions and apply_code_action fix the diagnostics in such files with the fixes of the project's analyzer packages, such as DotNetProjectFile.Analyzers' for a trailing comma in a .globalconfig, also when the fix has no fix-all of its own, and write the files. fix_all said there were no such diagnostics to fix, and code_actions took C# files only.
+- The tools that take a C# file say so when given an additional file or a global config. They ignored the path, or failed with a NullReferenceException.
     </PackageReleaseNotes>
     <Authors>Wesley Baartman</Authors>
     <Copyright>Copyright (c) 2026 Wesley Baartman</Copyright>
