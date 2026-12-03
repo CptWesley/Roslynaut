@@ -2,7 +2,7 @@
 
 Every release of the [Roslynaut](https://www.nuget.org/packages/Roslynaut/) package, newest first. The entry of the latest version is also its `PackageReleaseNotes` in `src/Roslynaut/Roslynaut.csproj`, which nuget.org shows.
 
-## 0.5.0 (unreleased)
+## 0.4.2 (unreleased)
 
 - diagnostics gives the location of the diagnostics that analyzers report in files that are not C# code, such as additional files, a .globalconfig or the project file: the file, line, column and the line's text. It gave them none, and reported those with the same message as one, such as a warning about four files once.
 - diagnostics with the filePath of such a file, such as a .globalconfig, returns the diagnostics in it. It ignored the path and returned those of the whole solution.
