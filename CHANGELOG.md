@@ -2,7 +2,14 @@
 
 Every release of the [Roslynaut](https://www.nuget.org/packages/Roslynaut/) package, newest first. The entry of the latest version is also its `PackageReleaseNotes` in `src/Roslynaut/Roslynaut.csproj`, which nuget.org shows.
 
-## 0.4.0 (unreleased)
+## 0.4.2 (unreleased)
+
+- diagnostics gives the location of the diagnostics that analyzers report in files that are not C# code, such as additional files, a .globalconfig or the project file: the file, line, column and the line's text. It gave them none, and reported those with the same message as one, such as a warning about four files once.
+- diagnostics with the filePath of such a file, such as a .globalconfig, returns the diagnostics in it. It ignored the path and returned those of the whole solution.
+- fix_all, code_actions and apply_code_action fix the diagnostics in such files with the fixes of the project's analyzer packages, such as DotNetProjectFile.Analyzers' for a trailing comma in a .globalconfig, also when the fix has no fix-all of its own, and write the files. fix_all said there were no such diagnostics to fix, and code_actions took C# files only.
+- The tools that take a C# file say so when given an additional file or a global config. They ignored the path, or failed with a NullReferenceException.
+
+## 0.4.0 (2026-11-27)
 
 - decompile, assembly_asm, symbol_asm (without pgoWorkload) and type_layout keep their results in a cache under %TEMP%/Roslynaut/Cache, by the content of the assembly and of the assemblies, .deps.json and .runtimeconfig.json next to it (or the dependencies of code compiled from source), and for listings the runtime that compiles them. A later call for the same code, from this or another server, answers at once instead of decompiling again or starting the JIT host.
 - --install run through dnx registers dotnet dnx with the version that runs (such as Roslynaut@0.4.0 --yes), which downloads it again when the NuGet caches were cleared. It registered the copy in the NuGet packages folder, which clearing the caches deleted, so the agent could no longer start the server or its hooks.

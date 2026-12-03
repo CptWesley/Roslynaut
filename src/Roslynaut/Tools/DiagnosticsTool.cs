@@ -33,7 +33,7 @@ public sealed class DiagnosticsTool(WorkspaceService workspace, ResultCache cach
         + "trim, native AOT and single-file warnings (IL2xxx, IL3xxx) that publishing with PublishTrimmed or PublishAot would give. Paged.")]
     private async Task<PagedResult<DiagnosticEntry>> GetDiagnosticsAsync(
         [Description(ToolDefaults.ProjectPath)] string projectPath,
-        [Description("Optional path of a C# file to limit diagnostics to.")] string? filePath = null,
+        [Description("Optional path of a file to limit diagnostics to: C# code, or a file analyzers read, such as an additional file or a .globalconfig.")] string? filePath = null,
         [Description("The least severity to return: Hidden, Info, Warning or Error.")] Severity severity = Severity.Warning,
         [Description("Whether to run the project's analyzers too, such as the .NET code style and quality analyzers; slower.")] bool analyzers = true,
         [Description("NuGet packages of analyzers to run as well, such as 'Roslynator.Analyzers', 'Meziantou.Analyzer' or "
@@ -128,25 +128,66 @@ public sealed class DiagnosticsTool(WorkspaceService workspace, ResultCache cach
         IReadOnlyDictionary<string, ConcurrentQueue<Diagnostic>> warnings, CancellationToken cancellationToken, bool allRules = false)
     {
         var diagnostics = new List<Diagnostic>();
-        var document = filePath is null ? null : await WorkspaceService.GetDocumentAsync(solution, filePath, cancellationToken);
+        // A file that is not C# code, such as an additional file or a global config, has only analyzers' diagnostics, of its projects as a whole.
+        var file = filePath is null ? null : WorkspaceService.TextDocumentOf(solution, filePath);
+        var other = file is Document ? null : file;
+        var document = filePath is null || other is not null ? null : file as Document ?? await WorkspaceService.GetDocumentAsync(solution, filePath, cancellationToken);
+        IEnumerable<Project> projects = document is not null ? [document.Project]
+            : other is not null ? solution.GetDocumentIdsWithFilePath(other.FilePath).Select(id => solution.GetProject(id.ProjectId)!).Distinct()
+            : solution.Projects;
 
         // A project that did not load has neither sources nor compiler options, so what the compiler makes of it says nothing; its errors do.
-        foreach (var project in document is null ? solution.Projects : [document.Project])
+        foreach (var project in projects)
         {
             if (project.FilePath is null || !loadErrors.ContainsKey(project.FilePath))
                 diagnostics.AddRange(await GetAsync(project, document, analyzers, cancellationToken, allRules));
 
             // The project's own, of no file; once its compilation has loaded its analyzers and generators, with those that did not load.
-            if (document is null && project.FilePath is not null && warnings.TryGetValue(project.FilePath, out var projectWarnings))
+            if (filePath is null && project.FilePath is not null && warnings.TryGetValue(project.FilePath, out var projectWarnings))
                 diagnostics.AddRange(projectWarnings);
         }
 
-        var unloaded = document is null ? loadErrors.SelectMany(project => project.Value.Select(error => LoadErrorOf(project.Key, error))) : [];
+        if (other is not null)
+            diagnostics.RemoveAll(diagnostic => !IsIn(diagnostic, other.FilePath!));
+
+        var unloaded = filePath is null ? loadErrors.SelectMany(project => project.Value.Select(error => LoadErrorOf(project.Key, error))) : [];
+        var texts = await TextsOfFilesAsync(solution, diagnostics, cancellationToken);
         return unloaded.Concat(diagnostics
             .Where(diagnostic => diagnostic.Severity >= severity)
             .OrderByDescending(diagnostic => diagnostic.Severity)
-            .Select(EntryOf))
+            .Select(diagnostic => EntryOf(diagnostic, texts)))
             .Distinct();
+    }
+
+    /// <summary>Whether a diagnostic is in a file that is not C# code, as analyzers report them in additional files and global configs.</summary>
+    internal static bool IsIn(Diagnostic diagnostic, string filePath) =>
+        diagnostic.Location.Kind == LocationKind.ExternalFile && diagnostic.Location.GetLineSpan().Path is { Length: > 0 } path
+        && Path.GetFullPath(path).Equals(Path.GetFullPath(filePath), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The texts of the files that are not C# code that diagnostics are in, by path, for the lines the locations show: from the solution's
+    /// additional files and analyzer configs, else from disk, as for a project file.
+    /// </summary>
+    private static async Task<Dictionary<string, SourceText>> TextsOfFilesAsync(Solution solution, IEnumerable<Diagnostic> diagnostics, CancellationToken cancellationToken)
+    {
+        var texts = new Dictionary<string, SourceText>();
+        foreach (var path in diagnostics.Where(diagnostic => diagnostic.Location.Kind == LocationKind.ExternalFile).Select(diagnostic => diagnostic.Location.GetLineSpan().Path)
+            .Where(path => !string.IsNullOrEmpty(path)).Distinct())
+        {
+            try
+            {
+                if (WorkspaceService.TextDocumentOf(solution, path) is { } document)
+                    texts[path] = await document.GetTextAsync(cancellationToken);
+                else if (File.Exists(path))
+                    texts[path] = WorkspaceService.Read(path);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                // The location still names the file and line, without the line's text.
+            }
+        }
+
+        return texts;
     }
 
     /// <summary>An MSBuild error that kept a project from loading, such as "NU1101: Unable to find package X.", which has no source location.</summary>
@@ -156,11 +197,20 @@ public sealed class DiagnosticsTool(WorkspaceService workspace, ResultCache cach
         return new(id, "Error", $"{message} {Path.GetFileName(project)} did not load.", null);
     }
 
-    internal static DiagnosticEntry EntryOf(Diagnostic diagnostic) => new(
+    internal static DiagnosticEntry EntryOf(Diagnostic diagnostic) => EntryOf(diagnostic, null);
+
+    /// <param name="texts">The texts of files that are not C# code, by path, for the lines of locations in them.</param>
+    internal static DiagnosticEntry EntryOf(Diagnostic diagnostic, IReadOnlyDictionary<string, SourceText>? texts) => new(
         diagnostic.Id,
         diagnostic.Severity.ToString(),
         diagnostic.GetMessage(),
-        diagnostic.Location.IsInSource ? SourceLocation.From(diagnostic.Location) : null);
+        diagnostic.Location switch
+        {
+            { IsInSource: true } => SourceLocation.From(diagnostic.Location),
+            // In an additional file, a global config or a project file: one the analyzer names by path, with no syntax tree.
+            { Kind: LocationKind.ExternalFile } location when location.GetLineSpan() is { Path.Length: > 0 } span => SourceLocation.From(span, texts?.GetValueOrDefault(span.Path)),
+            _ => null,
+        });
 
     /// <summary>The diagnostics of a project, or of one of its documents, of any severity; suppressed ones are left out.</summary>
     /// <param name="allRules">
