@@ -405,6 +405,8 @@ internal static class CavemanDescriptions
         // code_actions
         ["Lists the code fixes for the diagnostics at a position, line or selection and the refactorings available there, like an IDE's light bulb: add a using, implement an interface, generate a method, extract a method from the selected statements, introduce a local for the selected expression, fix a warning, and so on. Apply one with apply_code_action. Refactorings that need an IDE dialog are left out; change_signature and extract_interface run two of them. Paged."] =
             "List code fixes + refactorings at position/line/selection (IDE light bulb): add using, implement interface, generate/extract method, introduce local, fix warning... Apply via apply_code_action. Dialog ones omitted; see change_signature, extract_interface. Paged",
+        ["Path to a file in the project: C# code, or a file analyzers read, such as an additional file or a .globalconfig, which only has the fixes for its diagnostics."] =
+            "File in project: C# or analyzer-read (additional file, .globalconfig; fixes only)",
         ["Optional 1-based column; without it, the whole line counts."] =
             "Opt 1-based col; w/o -> whole line",
         ["Optional 1-based last line of a selection, such as the statements to extract into a method."] =
@@ -425,8 +427,8 @@ internal static class CavemanDescriptions
             "Fix all diagnostics of 1 id in file or sln ('Fix all occurrences'); writes disk, returns paths",
         ["The diagnostic id, such as CS0168 or IDE0005."] =
             "Diagnostic id, e.g. CS0168, IDE0005",
-        ["Optional C# file to fix in; without it, the whole solution."] =
-            "Opt C# file; w/o -> whole sln",
+        ["Optional file to fix in: C# code, or a file analyzers read, such as an additional file or a .globalconfig; without it, the whole solution."] =
+            "Opt file: C# or analyzer-read (additional file, .globalconfig); w/o -> whole sln",
         ["Which fix to apply, by its title as code_actions lists it, when there are several; the first otherwise."] =
             "Fix title per code_actions, if several; def first",
 
@@ -701,8 +703,8 @@ internal static class CavemanDescriptions
         // diagnostics
         ["Returns compiler and analyzer diagnostics (errors first) for the whole project/solution or a single file, with the severities the project's .editorconfig and build settings give them; for a project that did not load, such as one whose restore failed, the MSBuild errors that say why; and warnings where the server's compiler is older than the SDK's: options it does not know, such as a newer language version, and analyzers or generators it cannot load. With analyzerPackages, also the rules of analyzer packages the project does not reference, without changing it; with allRules, every rule, also those turned off; with aot, the trim, native AOT and single-file warnings (IL2xxx, IL3xxx) that publishing with PublishTrimmed or PublishAot would give. Paged."] =
             "Compiler + analyzer diagnostics (errs 1st), proj/sln or 1 file, severities per .editorconfig + build settings. Unloaded proj (e.g. restore failed) -> MSBuild errs why. Server compiler older than SDK -> warns: unknown options (newer langversion), unloadable analyzers/generators. analyzerPackages -> rules of unreferenced analyzer pkgs, proj unchanged; allRules -> every rule incl. off; aot -> trim/native AOT/single-file warns (IL2xxx, IL3xxx) PublishTrimmed/PublishAot would give. Paged",
-        ["Optional path of a C# file to limit diagnostics to."] =
-            "Opt. C# file to limit to",
+        ["Optional path of a file to limit diagnostics to: C# code, or a file analyzers read, such as an additional file or a .globalconfig."] =
+            "Opt. file to limit to: C# or analyzer-read (additional file, .globalconfig)",
         ["The least severity to return: Hidden, Info, Warning or Error."] =
             "Min severity: Hidden|Info|Warning|Error",
         ["Whether to run the project's analyzers too, such as the .NET code style and quality analyzers; slower."] =

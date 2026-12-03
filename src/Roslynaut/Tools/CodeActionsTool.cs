@@ -16,7 +16,8 @@ public sealed class CodeActionsTool(WorkspaceService workspace, CodeActionServic
         + "change_signature and extract_interface run two of them. Paged.")]
     private async Task<PagedResult<CodeActionEntry>> FindCodeActionsAsync(
         [Description(ToolDefaults.ProjectPath)] string projectPath,
-        [Description(ToolDefaults.FilePath)] string filePath,
+        [Description("Path to a file in the project: C# code, or a file analyzers read, such as an additional file or a .globalconfig, which only has "
+            + "the fixes for its diagnostics.")] string filePath,
         [Description(ToolDefaults.Line)] int line,
         [Description("Optional 1-based column; without it, the whole line counts.")] int? column = null,
         [Description("Optional 1-based last line of a selection, such as the statements to extract into a method.")] int? endLine = null,
@@ -25,7 +26,7 @@ public sealed class CodeActionsTool(WorkspaceService workspace, CodeActionServic
         [Description(ToolDefaults.PageSize)] int pageSize = ToolDefaults.DefaultPageSize,
         CancellationToken cancellationToken = default)
     {
-        var document = WorkspaceService.Editable(await workspace.GetDocumentAsync(projectPath, filePath, cancellationToken));
+        var document = await workspace.GetTextDocumentAsync(projectPath, filePath, cancellationToken);
         var text = await document.GetTextAsync(cancellationToken);
         var span = SpanOf(text, filePath, line, column, endLine ?? (endColumn is null ? null : line), endColumn);
         return await cache.GetPageAsync<CodeActionEntry>(document.Project.Solution, $"code_actions|{filePath}|{span}", page, pageSize,
@@ -55,12 +56,12 @@ public sealed class FixAllTool(WorkspaceService workspace, CodeActionService cod
     private async Task<ApplyCodeActionTool.AppliedCodeAction> FixAllAsync(
         [Description(ToolDefaults.ProjectPath)] string projectPath,
         [Description("The diagnostic id, such as CS0168 or IDE0005.")] string diagnosticId,
-        [Description("Optional C# file to fix in; without it, the whole solution.")] string? filePath = null,
+        [Description("Optional file to fix in: C# code, or a file analyzers read, such as an additional file or a .globalconfig; without it, the whole solution.")] string? filePath = null,
         [Description("Which fix to apply, by its title as code_actions lists it, when there are several; the first otherwise.")] string? title = null,
         CancellationToken cancellationToken = default)
     {
         var solution = (await workspace.GetAsync(projectPath)).Solution;
-        var document = filePath is null ? null : WorkspaceService.Editable(await WorkspaceService.GetDocumentAsync(solution, filePath, cancellationToken));
+        var document = filePath is null ? null : await WorkspaceService.GetTextDocumentAsync(solution, filePath, cancellationToken);
         var (fixTitle, changed) = await codeActions.FixAllAsync(solution, document, diagnosticId, title, cancellationToken);
         return new(fixTitle, await WorkspaceService.WriteChangesAsync(solution, changed, cancellationToken));
     }
