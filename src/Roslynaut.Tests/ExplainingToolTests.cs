@@ -43,6 +43,31 @@ public class ExplainingToolTests
     }
 
     [Test]
+    public void Unwrap_AnAggregateOfOne_GivesThatException()
+    {
+        var inner = new ArgumentException("Destination array was not long enough.");
+
+        ExplainingTool.Unwrap(new AggregateException(inner)).Should().BeSameAs(inner);
+        ExplainingTool.Unwrap(new AggregateException(new AggregateException(inner))).Should().BeSameAs(inner);
+    }
+
+    [Test]
+    public void Unwrap_AnAggregateOfSeveral_KeepsIt()
+    {
+        var aggregate = new AggregateException(new ArgumentException("One."), new InvalidOperationException("Two."));
+
+        ExplainingTool.Unwrap(aggregate).Should().BeSameAs(aggregate);
+    }
+
+    [Test]
+    public void Unwrap_AnotherException_KeepsIt()
+    {
+        var exception = new InvalidOperationException("Boom.");
+
+        ExplainingTool.Unwrap(exception).Should().BeSameAs(exception);
+    }
+
+    [Test]
     public void Missing_RequiredArgumentsLeftOutOrNull()
     {
         ExplainingTool.Missing(Schema, Arguments("""{ "line": 2 }""")).Should().Equal("path");

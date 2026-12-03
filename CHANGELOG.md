@@ -2,6 +2,11 @@
 
 Every release of the [Roslynaut](https://www.nuget.org/packages/Roslynaut/) package, newest first. The entry of the latest version is also its `PackageReleaseNotes` in `src/Roslynaut/Roslynaut.csproj`, which nuget.org shows.
 
+## 0.4.2 (unreleased)
+
+- Loading a solution builds a project once more, on its own, when its design-time build throws while the projects build in parallel, as Buildalyzer now and then does. The whole load failed, and the tool call with it.
+- A tool that fails with an AggregateException holding one exception, as parallel code throws, reports that exception's type and message. It reported "AggregateException: One or more errors occurred." with the cause in parentheses.
+
 ## 0.4.0 (unreleased)
 
 - decompile, assembly_asm, symbol_asm (without pgoWorkload) and type_layout keep their results in a cache under %TEMP%/Roslynaut/Cache, by the content of the assembly and of the assemblies, .deps.json and .runtimeconfig.json next to it (or the dependencies of code compiled from source), and for listings the runtime that compiles them. A later call for the same code, from this or another server, answers at once instead of decompiling again or starting the JIT host.

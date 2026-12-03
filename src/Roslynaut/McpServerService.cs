@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -284,9 +285,19 @@ internal sealed class ExplainingTool(McpServerTool tool, MethodInfo handler, Jso
         }
         catch (Exception e) when (e is not (McpException or OperationCanceledException or InputRequiredException))
         {
-            throw new McpException(Explain(e, ProtocolTool.InputSchema, handler, arguments, serializerOptions), e);
+            var cause = Unwrap(e);
+            if (cause is McpException or OperationCanceledException or InputRequiredException)
+                ExceptionDispatchInfo.Throw(cause);
+            throw new McpException(Explain(cause, ProtocolTool.InputSchema, handler, arguments, serializerOptions), cause);
         }
     }
+
+    /// <summary>
+    /// The exception an <see cref="AggregateException"/> holds when it holds just one, as PLINQ and <see cref="Task.Wait()"/> wrap it, so its
+    /// own type and message show; one that holds several stays as it is.
+    /// </summary>
+    internal static Exception Unwrap(Exception exception) =>
+        exception is AggregateException aggregate && aggregate.Flatten().InnerExceptions is [var single] ? single : exception;
 
     /// <summary>The required arguments the call leaves out, or gives as null.</summary>
     internal static List<string> Missing(JsonElement schema, IDictionary<string, JsonElement> arguments) =>
