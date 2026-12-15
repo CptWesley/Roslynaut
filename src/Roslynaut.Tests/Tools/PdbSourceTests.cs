@@ -95,7 +95,7 @@ public class PdbSourceTests
     [Test]
     public async Task AssemblySources_OfGeneratedMethod_IsTheEmbeddedFile()
     {
-        var document = AssemblySourcesTool.List(assemblies, pdbs, library, await LibraryPdbAsync(), null, "Patterns.Ab").Should().ContainSingle().Subject;
+        var document = AssemblySourcesTool.List(assemblies, pdbs, library, await LibraryPdbAsync(), null, ["Patterns.Ab"]).Should().ContainSingle().Subject;
 
         document.Should().Match<SourceDocument>(generated => generated.Origin == "Embedded" && generated.Verified == true && File.Exists(generated.FilePath));
         document.Source.Should().Contain(" Ab()").And.Contain("a+b");
@@ -137,6 +137,40 @@ public class PdbSourceTests
 
         (await SymbolSourceTool.GetPdbSourcesAsync(solution, assemblies, pdbs, isAb, CancellationToken.None)).Should().ContainSingle()
             .Which.Source.Should().Be("    public static bool IsAb(char c) => c is 'a' or 'b';");
+    }
+
+    // A symbol path picks the referenced assembly and the files that declare the symbol; the solution's own symbols are refused.
+    [Test]
+    public async Task AssemblySources_BySymbolPath_ArePickedByIt()
+    {
+        var (solution, _) = await ReferenceAsync(library, "Lib.Patterns");
+
+        var (path, members) = await AssemblySourcesTool.AssemblyOfAsync(solution, assemblies, "Patterns.IsAb(char)", CancellationToken.None);
+
+        path.Should().Be(library);
+        AssemblySourcesTool.List(assemblies, pdbs, path, await LibraryPdbAsync(), null, members).Should().ContainSingle().Which.Name.Should().EndWith("Lib.cs");
+        await FluentActions.Awaiting(() => AssemblySourcesTool.AssemblyOfAsync(solution, assemblies, "C", CancellationToken.None))
+            .Should().ThrowAsync<ModelContextProtocol.McpException>().WithMessage("C is declared in the solution: symbol_source gives its source.");
+    }
+
+    // A frame of a referenced assembly has its line in the source file its PDB lists, here the library's file on disk.
+    [Test]
+    public async Task ResolveStackTrace_WithReferenced_PlacesTheLibrarysFrames()
+    {
+        var (solution, _) = await ReferenceAsync(library, "Lib.Patterns");
+        var source = Path.Combine(directory.FullName, "Lib.cs");
+        var trace = $"""
+               at Lib.Patterns.IsAb(Char c) in {source}:line 13
+               at Lib.Patterns.IsAb(String text)
+            """;
+
+        var frames = await ResolveStackTraceTool.ResolveAsync(solution, trace, (assemblies, pdbs), CancellationToken.None);
+
+        frames[0].Should().Match<ResolveStackTraceTool.ResolvedFrame>(frame => frame.Symbol == "Lib.Patterns.IsAb" && frame.Location!.Line == 13
+            && frame.Location.Text == "public static bool IsAb(char c) => c is 'a' or 'b';" && frame.Note == "Source of Lib from its PDB, in a local copy.");
+        frames[1].Location!.Text.Should().Be("public static bool IsAb(string text) => Ab().IsMatch(text);");
+        frames[1].Note.Should().StartWith("The trace has no line");
+        (await ResolveStackTraceTool.ResolveAsync(solution, trace, CancellationToken.None)).Should().OnlyContain(frame => frame.Symbol == null);
     }
 
     [Test]

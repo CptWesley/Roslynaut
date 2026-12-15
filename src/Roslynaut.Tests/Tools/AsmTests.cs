@@ -221,6 +221,24 @@ public class AsmTests
         (await LayOutAsync("Holder")).Fields.Should().Contain(field => field.Name == "Value" && field.Type == "System.Object" && field.Offset == 8);
     }
 
+    // A referenced assembly's code is compiled from that assembly, here the framework's.
+    [Test]
+    public async Task SymbolAsm_OfAReferencedMethod_IsOfItsAssembly()
+    {
+        (await SymbolAsmAsync("System.Math.Max(int, int)")).Should().ContainSingle()
+            .Which.Asm.Should().Contain("; Assembly listing for method System.Math:Max(int,int):int").And.Contain("ret");
+    }
+
+    // A referenced generic type's type arguments bind in a file of a project that references it, with its usings: Mixed is Lay.Mixed there.
+    [Test]
+    public async Task TypeLayout_OfAReferencedType_UsesItsAssembly()
+    {
+        var layout = await TypeLayoutTool.LayOutAsync(Layouts, assemblies, "System.ValueTuple<T1, T2>", ["byte", "Lay.Mixed"], CancellationToken.None);
+
+        layout.Type.Should().Be("System.ValueTuple<System.Byte, Lay.Mixed>");
+        layout.Fields.Select(field => (field.Name, field.Offset)).Should().Equal(("Item1", 0), ("(padding)", 1), ("Item2", 8));
+    }
+
     [Test]
     public async Task TypeLayout_OfAnInterface_IsRefused()
     {

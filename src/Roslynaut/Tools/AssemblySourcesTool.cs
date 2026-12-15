@@ -1,50 +1,84 @@
 using System.ComponentModel;
+using Microsoft.CodeAnalysis;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
 namespace Roslynaut.Tools;
 
-public sealed class AssemblySourcesTool(AssemblyLoader assemblies, PdbService pdbs, ResultCache cache) : IMcpTool
+public sealed class AssemblySourcesTool(WorkspaceService workspace, AssemblyLoader assemblies, PdbService pdbs, ResultCache cache) : IMcpTool
 {
     public Delegate Handler => ListAsync;
 
     [McpServerTool(Name = "assembly_sources", ReadOnly = true, OpenWorld = true)]
     [Description("Lists the source files of any .NET assembly from its PDB, which comes from next to the assembly, from inside it, or from the "
-        + "Microsoft or NuGet symbol server. With a name or member, also returns their original source: embedded in the PDB, from disk, or through "
-        + "SourceLink from the repository at the commit it was built from; Verified tells whether a file has the checksum the PDB records. "
+        + "Microsoft or NuGet symbol server. With a name, member or symbol, also returns their original source: embedded in the PDB, from disk, or "
+        + "through SourceLink from the repository at the commit it was built from; Verified tells whether a file has the checksum the PDB records. "
         + "Unlike decompile, this keeps comments and original names, but lacks what the compiler synthesizes (records, async, lambdas) or IL "
         + "weavers add; PDBs usually embed the code of source generators. Paged.")]
     private async Task<PagedResult<SourceDocument>> ListAsync(
-        [Description(IlDisassembler.AssemblyPath)] string assemblyPath,
+        [Description(IlDisassembler.AssemblyPathOrSymbol)] string? assemblyPath = null,
         [Description("Optional path, or part of it, of the files to return the source of, e.g. 'Parser.cs' or 'src/Json/'.")] string? name = null,
         [Description("Optional type or member whose files to return the source of, named as for decompile, e.g. 'JsonConvert' or 'JsonConvert.SerializeObject'.")]
         string? member = null,
+        [Description(IlDisassembler.SymbolProject)] string? projectPath = null,
+        [Description("Instead of assemblyPath and member: a type or member of an assembly the project references, by symbol path, such as "
+            + "'JsonConvert.SerializeObject'; it picks the assembly, and the files that declare it.")] string? symbol = null,
         [Description(ToolDefaults.Page)] int page = 0,
         [Description(ToolDefaults.PageSize)] int pageSize = ToolDefaults.DefaultPageSize,
         CancellationToken cancellationToken = default)
     {
-        var path = Path.GetFullPath(assemblyPath);
+        IReadOnlyCollection<string>? members = member is null ? null : [member];
+        if (symbol is not null)
+        {
+            if (member is not null)
+                throw new McpException("Pass member or symbol, not both.");
+
+            var solution = (await workspace.GetAsync(projectPath ?? throw new McpException("Pass projectPath with symbol."))).Solution;
+            (assemblyPath, members) = await AssemblyOfAsync(solution, assemblies, symbol, cancellationToken);
+        }
+
+        var path = Path.GetFullPath(assemblyPath ?? throw new McpException("Pass assemblyPath, or projectPath and symbol."));
         var pdb = await pdbs.FindPdbAsync(path, download: true, cancellationToken)
             ?? throw new McpException($"{path} has no PDB next to it, inside it or on the symbol servers: use decompile.");
-        return await cache.GetPageAsync(pdb, $"assembly_sources|{name}|{member}", page, pageSize,
-            () => Task.FromResult(List(assemblies, pdbs, path, pdb, name, member)));
+        return await cache.GetPageAsync(pdb, $"assembly_sources|{name}|{string.Join('|', members ?? [])}", page, pageSize,
+            () => Task.FromResult(List(assemblies, pdbs, path, pdb, name, members)));
     }
 
-    /// <summary>The PDB's documents, described; those matching name or declaring member fetched, with their text.</summary>
-    internal static IEnumerable<SourceDocument> List(AssemblyLoader assemblies, PdbService pdbs, string path, Pdb pdb, string? name, string? member)
+    /// <summary>
+    /// The file with the code of the referenced assembly's symbols a path names, past type forwarders, and their documentation IDs. The
+    /// solution's own symbols have their source in it.
+    /// </summary>
+    internal static async Task<(string Path, IReadOnlyCollection<string> Members)> AssemblyOfAsync(
+        Solution solution, AssemblyLoader assemblies, string symbol, CancellationToken cancellationToken)
+    {
+        var symbols = await SymbolTree.ResolveAsync(solution, symbol, cancellationToken);
+        if (symbols.FirstOrDefault(SymbolTree.IsInSource) is { } declared)
+            throw new McpException($"{declared.ToDisplayString()} is declared in the solution: symbol_source gives its source.");
+
+        var found = await SymbolAssemblies.FindAsync(solution, assemblies, symbols, null, optimize: false, cancellationToken);
+        return found switch
+        {
+            [var (assembly, ids)] => (assembly.Path.Value, ids),
+            [] => throw new McpException($"'{symbol}' is not a type or member of a referenced assembly with a file."),
+            _ => throw new McpException($"'{symbol}' names symbols of {found.Count} assemblies: pick one by adding a parameter list."),
+        };
+    }
+
+    /// <summary>The PDB's documents, described; those matching name or declaring a member fetched, with their text.</summary>
+    internal static IEnumerable<SourceDocument> List(AssemblyLoader assemblies, PdbService pdbs, string path, Pdb pdb, string? name, IReadOnlyCollection<string>? members)
     {
         var documents = pdb.Documents.Where(document => name is null || pdb.NameOf(document).Contains(name, StringComparison.OrdinalIgnoreCase));
-        if (member is not null)
+        if (members is not null)
         {
             var module = assemblies.Read(path).Module;
-            List<MemberTokens> members;
+            List<MemberTokens> tokens;
             lock (module)
-                members = [.. IlDisassembler.FindMembers(module, [member]).Select(IlDisassembler.TokensOf)];
-            var declaring = members.SelectMany(pdb.DocumentsOf).ToHashSet();
+                tokens = [.. IlDisassembler.FindMembers(module, members).Select(IlDisassembler.TokensOf)];
+            var declaring = tokens.SelectMany(pdb.DocumentsOf).ToHashSet();
             documents = documents.Where(declaring.Contains);
         }
 
-        if (name is null && member is null)
+        if (name is null && members is null)
             return documents.Select(document => PdbService.Describe(pdb, document));
 
         // Evaluation continues in later requests, so it runs without a request's token.

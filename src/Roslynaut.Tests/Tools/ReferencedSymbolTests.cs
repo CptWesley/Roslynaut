@@ -35,12 +35,6 @@ public class ReferencedSymbolTests
             .SetName("ControlFlow_RefusesAReferencedSymbol");
         yield return new TestCaseData(new Func<Task>(async () => await CodeScope.ResolveAsync(Solution, "System.Math.Max(int, int)", CancellationToken.None)))
             .SetName("SearchScope_RefusesAReferencedSymbol");
-        yield return new TestCaseData(new Func<Task>(async () =>
-            {
-                using var assemblies = new AssemblyLoader();
-                await SymbolAsmTool.DisassembleAsync(Solution, assemblies, "System.Math.Max(int, int)", [], null, CancellationToken.None);
-            }))
-            .SetName("SymbolAsm_RefusesAReferencedSymbol");
     }
 
     [TestCaseSource(nameof(Tools))]

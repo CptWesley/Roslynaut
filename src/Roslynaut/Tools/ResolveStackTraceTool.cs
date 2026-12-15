@@ -6,23 +6,31 @@ using ModelContextProtocol.Server;
 
 namespace Roslynaut.Tools;
 
-public sealed partial class ResolveStackTraceTool(WorkspaceService workspace) : IMcpTool
+public sealed partial class ResolveStackTraceTool(WorkspaceService workspace, AssemblyLoader assemblies, PdbService pdbs) : IMcpTool
 {
     public Delegate Handler => ResolveTraceAsync;
 
-    [McpServerTool(Name = "resolve_stack_trace", ReadOnly = true)]
+    [McpServerTool(Name = "resolve_stack_trace", ReadOnly = true, OpenWorld = true)]
     [Description("Maps a .NET stack trace, such as from an exception's ToString(), a log, a test failure or CI output, to the solution's current source: "
         + "per frame, the symbol path of the member it ran in, where compiler-generated frames name their method (an async or iterator MoveNext, "
         + "a lambda's <>c__DisplayClass, a local function's <Method>g__Local), and its file and line with the text of that line. A frame without "
         + "a line, as from a Release build without PDBs, points at the method's declaration; a line that is no longer in that member is flagged, "
-        + "as when the file changed since the build or the trace comes from a build machine. Frames of code outside the solution have no symbol.")]
+        + "as when the file changed since the build or the trace comes from a build machine. Frames of code outside the solution have no symbol, "
+        + "unless referenced is set.")]
     private async Task<IReadOnlyList<ResolvedFrame>> ResolveTraceAsync(
         [Description(ToolDefaults.ProjectPath)] string projectPath,
         [Description("The stack trace text: lines such as '   at MyApp.Orders.<SubmitAsync>d__4.MoveNext() in C:\\src\\Orders.cs:line 42'; other lines are skipped.")] string stackTrace,
+        [Description("Also the frames of referenced assemblies, such as packages and the framework: their symbol path, and their line in the "
+            + "source their PDB lists, downloaded as for symbol_source. Members the projects cannot see, such as private ones, stay without.")] bool referenced = false,
         CancellationToken cancellationToken = default) =>
-        await ResolveAsync((await workspace.GetAsync(projectPath)).Solution, stackTrace, cancellationToken);
+        await ResolveAsync((await workspace.GetAsync(projectPath)).Solution, stackTrace, referenced ? (assemblies, pdbs) : null, cancellationToken);
 
-    internal static async Task<IReadOnlyList<ResolvedFrame>> ResolveAsync(Solution solution, string stackTrace, CancellationToken cancellationToken)
+    internal static Task<IReadOnlyList<ResolvedFrame>> ResolveAsync(Solution solution, string stackTrace, CancellationToken cancellationToken) =>
+        ResolveAsync(solution, stackTrace, null, cancellationToken);
+
+    /// <param name="referenced">What reads the source of referenced assemblies' frames from their PDBs; without it, those have no symbol.</param>
+    internal static async Task<IReadOnlyList<ResolvedFrame>> ResolveAsync(
+        Solution solution, string stackTrace, (AssemblyLoader Assemblies, PdbService Pdbs)? referenced, CancellationToken cancellationToken)
     {
         var frames = new List<ResolvedFrame>();
         foreach (var line in stackTrace.Split('\n').Select(line => line.Trim()))
@@ -33,27 +41,39 @@ public sealed partial class ResolveStackTraceTool(WorkspaceService workspace) : 
             var (path, parameters) = PathOf(frame.Groups["method"].Value);
             int? number = frame.Groups["line"].Success ? int.Parse(frame.Groups["line"].ValueSpan) : null;
             var file = frame.Groups["file"].Success ? frame.Groups["file"].Value : null;
-            frames.Add(await ResolveFrameAsync(solution, line, path, parameters, file, number, cancellationToken));
+            var types = parameters is null ? null : ParameterTypesOf(frame.Groups["method"].Value);
+            frames.Add(await ResolveFrameAsync(solution, line, path, parameters, types, file, number, referenced, cancellationToken));
         }
 
         return frames.Count > 0 ? frames : throw new McpException("The text has no stack frames, lines such as '   at Namespace.Type.Method() in File.cs:line 12'.");
     }
 
+    /// <param name="types">The names of the parameters' types as the trace gives them, such as Char and IEnumerable`1, to pick an overload of a referenced assembly.</param>
     private static async Task<ResolvedFrame> ResolveFrameAsync(
-        Solution solution, string text, string path, int? parameters, string? file, int? line, CancellationToken cancellationToken)
+        Solution solution, string text, string path, int? parameters, IReadOnlyList<string>? types, string? file, int? line,
+        (AssemblyLoader Assemblies, PdbService Pdbs)? referenced, CancellationToken cancellationToken)
     {
-        IReadOnlyList<ISymbol> symbols;
+        IReadOnlyList<ISymbol> found;
         try
         {
-            symbols = [.. (await SymbolTree.ResolveAsync(solution, path, cancellationToken)).Where(symbol => symbol.Locations.Any(location => location.IsInSource))];
+            found = await SymbolTree.ResolveAsync(solution, path, cancellationToken);
         }
         catch (McpException)
         {
-            symbols = [];
+            found = [];
         }
 
+        IReadOnlyList<ISymbol> symbols = [.. found.Where(SymbolTree.IsInSource)];
         if (symbols.Count == 0)
-            return new(text, null, null, null);
+        {
+            // Its overloads have no declarations in the solution to tell them apart by the line: the parameters' types do.
+            var outside = found.Where(symbol => parameters is null || symbol is not IMethodSymbol method || method.Parameters.Length == parameters)
+                .OrderByDescending(symbol => types is not null && symbol is IMethodSymbol method && method.Parameters.Select(TraceName).SequenceEqual(types))
+                .FirstOrDefault();
+            return referenced is var (assemblies, pdbs) && outside is not null
+                ? await ResolveReferencedFrameAsync(solution, assemblies, pdbs, text, outside, file, line, cancellationToken)
+                : new(text, null, null, null);
+        }
 
         // The document the trace names, if it is the solution's; else, as for a trace from a build machine, the file the member is in now.
         var named = file is null ? null : solution.GetDocumentIdsWithFilePath(Path.GetFullPath(file)).Select(solution.GetDocument).FirstOrDefault();
@@ -77,6 +97,56 @@ public sealed partial class ResolveStackTraceTool(WorkspaceService workspace) : 
             ? new(text, symbolPath, location, $"Line {number} is not in {symbolPath} now: the file changed since the build, or the trace is of another version.")
             : new(text, symbolPath, location, null);
     }
+
+    /// <summary>
+    /// A frame of a referenced assembly: its line in the source file its PDB lists, as symbol_source fetches it, where the trace names that
+    /// file; else where the member is declared there. Without that source, the frame has the symbol alone, with why.
+    /// </summary>
+    private static async Task<ResolvedFrame> ResolveReferencedFrameAsync(
+        Solution solution, AssemblyLoader assemblies, PdbService pdbs, string text, ISymbol symbol, string? file, int? line, CancellationToken cancellationToken)
+    {
+        var symbolPath = $"{SymbolEntry.PathOf(symbol.ContainingSymbol)}.{symbol.Name}";
+        IReadOnlyList<SymbolSourceTool.SymbolSource> sources;
+        try
+        {
+            sources = await SymbolSourceTool.GetPdbSourcesAsync(solution, assemblies, pdbs, symbol, cancellationToken);
+        }
+        catch (McpException e)
+        {
+            return new(text, symbolPath, null, e.Message);
+        }
+
+        var assembly = symbol.ContainingAssembly.Name;
+        // PDBs and traces name a file by its path at build time, such as /_/src/libraries/System.Linq/src/System/Linq/Select.cs.
+        var named = file is null ? null : sources.FirstOrDefault(source => source.Document?.Name is { } name && SamePath(name, file));
+        if (named is not null && line is { } number && File.Exists(named.Location.FilePath)
+            && File.ReadLines(named.Location.FilePath).ElementAtOrDefault(number - 1) is { } lineText)
+            return new(text, symbolPath, new SourceLocation(named.Location.FilePath, number, 1, lineText.Trim()), $"Source of {assembly} from its PDB, in a local copy.");
+
+        var declared = named ?? sources[0];
+        return new(text, symbolPath, declared.Location, line is null
+            ? $"The trace has no line: this is where the member is declared, in the source of {assembly} from its PDB."
+            : $"Line {line} is not in the source of {assembly} that its PDB lists: this is where the member is declared there.");
+    }
+
+    /// <summary>The types of a frame's parameters, as in "IsAb(Char c, IEnumerable`1 rest)": Char and IEnumerable`1.</summary>
+    private static List<string> ParameterTypesOf(string method)
+    {
+        var list = method[(method.IndexOf('(') + 1)..].TrimEnd(')').Trim();
+        return list.Length == 0 ? [] : [.. list.Split(',').Select(parameter => parameter.Trim()).Select(parameter => parameter.LastIndexOf(' ') is var space and > 0 ? parameter[..space] : parameter)];
+    }
+
+    /// <summary>A parameter's type as traces name it: by its metadata name without namespace, an array's with [], a by-reference one's with &amp;.</summary>
+    private static string TraceName(IParameterSymbol parameter) => TraceName(parameter.Type) + (parameter.RefKind == RefKind.None ? "" : "&");
+
+    private static string TraceName(ITypeSymbol type) => type switch
+    {
+        IArrayTypeSymbol array => $"{TraceName(array.ElementType)}[{new string(',', array.Rank - 1)}]",
+        IPointerTypeSymbol pointer => $"{TraceName(pointer.PointedAtType)}*",
+        _ => type.MetadataName,
+    };
+
+    private static bool SamePath(string a, string b) => a.Replace('\\', '/').TrimEnd('/').Equals(b.Replace('\\', '/').TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The declaration of a symbol that spans a line of a file, if any.</summary>
     private static SyntaxReference? DeclarationAt(ISymbol symbol, string? filePath, int line) => SymbolTree.DeclarationsOf(symbol).FirstOrDefault(reference =>

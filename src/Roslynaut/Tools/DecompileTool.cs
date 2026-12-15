@@ -6,6 +6,8 @@ using ICSharpCode.Decompiler;
 using ICSharpCode.Decompiler.CSharp;
 using ICSharpCode.Decompiler.DebugInfo;
 using ICSharpCode.Decompiler.Metadata;
+using Microsoft.CodeAnalysis;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Roslynaut.Caching;
 
@@ -15,31 +17,60 @@ namespace Roslynaut.Tools;
 /// <param name="Code">The decompiled C#, or a comment saying why there is none.</param>
 public sealed record DecompiledMember(string Member, string Code);
 
-public sealed class DecompileTool(AssemblyLoader assemblies, PdbService pdbs, ResultCache cache, ICache persistent) : IMcpTool
+public sealed class DecompileTool(WorkspaceService workspace, AssemblyLoader assemblies, PdbService pdbs, ResultCache cache, ICache persistent) : IMcpTool
 {
     public Delegate Handler => DecompileAsync;
 
     [McpServerTool(Name = "decompile", ReadOnly = true)]
-    [Description("Decompiles types or members of any .NET assembly to C# with ILSpy's decompiler, such as a dependency without source. "
-        + "definition gives the AssemblyPath of a symbol from a referenced assembly. A type comes out whole, with its nested types. "
+    [Description("Decompiles types or members of any .NET assembly to C# with ILSpy's decompiler, such as a dependency without source: by "
+        + "assemblyPath and name, or by projectPath and the symbol path of a referenced assembly's or the solution's symbol. A type comes out "
+        + "whole, with its nested types. "
         + "This shows what the assembly really contains: code from source generators, members the compiler synthesizes and code IL weavers add. "
         + "Local variables keep their names if a PDB is at hand. For the original source with comments, use assembly_sources or symbol_source. "
         + "With lowered, it shows the C# the compiler lowered the code to instead: lambdas as closure classes, async and iterator methods as "
         + "state machines (with their generated types), foreach, using, lock and string interpolation spelled out: where hidden allocations, "
         + "boxing and captures come from. Paged.")]
-    private Task<PagedResult<DecompiledMember>> DecompileAsync(
-        [Description(IlDisassembler.AssemblyPath)] string assemblyPath,
-        [Description("Type or member name, optionally partially qualified, e.g. 'System.Linq.Enumerable', 'Dictionary.TryGetValue' or 'Outer.Nested'; "
-            + "or a documentation ID such as 'M:Ns.Type.Method(System.Int32)'. A method name returns all its overloads. "
-            + "A generic arity, as in 'List`1' or 'List<T>', must match; without one, any arity does.")] string name,
+    private async Task<PagedResult<DecompiledMember>> DecompileAsync(
+        [Description(IlDisassembler.AssemblyPathOrSymbol)] string? assemblyPath = null,
+        [Description("With assemblyPath: the type or member name, optionally partially qualified, e.g. 'System.Linq.Enumerable', 'Dictionary.TryGetValue' "
+            + "or 'Outer.Nested'; or a documentation ID such as 'M:Ns.Type.Method(System.Int32)'. A method name returns all its overloads. "
+            + "A generic arity, as in 'List`1' or 'List<T>', must match; without one, any arity does.")] string? name = null,
+        [Description(IlDisassembler.SymbolProject)] string? projectPath = null,
+        [Description("Instead of assemblyPath and name: the type or member by symbol path, such as 'JsonConvert.SerializeObject' or 'List<T>.Add', "
+            + "of an assembly the project references, read from its file, or of the solution, compiled from current source.")] string? symbol = null,
         [Description("Show the lowered code, as the compiler emits it, with the compiler-generated types of a method's lambdas and state machines; "
-            + "build the project first to see its current source this way.")] bool lowered = false,
+            + "by assemblyPath, build the project first to see its current source this way.")] bool lowered = false,
         [Description(ToolDefaults.Page)] int page = 0,
-        [Description(ToolDefaults.PageSize)] int pageSize = IlDisassembler.DefaultPageSize)
+        [Description(ToolDefaults.PageSize)] int pageSize = IlDisassembler.DefaultPageSize,
+        CancellationToken cancellationToken = default)
     {
+        if (symbol is not null)
+        {
+            var solution = (await workspace.GetAsync(projectPath ?? throw new McpException("Pass projectPath with symbol."))).Solution;
+            return await cache.GetPageAsync(solution, $"decompile|{symbol}|{lowered}", page, pageSize,
+                () => DecompileSymbolAsync(solution, assemblies, pdbs, symbol, lowered, persistent, cancellationToken));
+        }
+
+        if (assemblyPath is null || name is null)
+            throw new McpException("Pass assemblyPath and name, or projectPath and symbol.");
+
         var assembly = assemblies.Read(assemblyPath);
-        return cache.GetPageAsync(assembly, $"decompile|{name}|{lowered}", page, pageSize,
+        return await cache.GetPageAsync(assembly, $"decompile|{name}|{lowered}", page, pageSize,
             () => Task.Run<IEnumerable<DecompiledMember>>(() => Decompile(assembly, [name], pdbs.FindPdb(assembly.Path.Value), lowered, persistent)));
+    }
+
+    /// <summary>
+    /// Decompiles the symbols a path names: a referenced assembly's from its file with code, with its PDB if at hand; the solution's compiled
+    /// from current source (<see cref="SymbolAssemblies.FindAsync"/>).
+    /// </summary>
+    internal static async Task<IEnumerable<DecompiledMember>> DecompileSymbolAsync(
+        Solution solution, AssemblyLoader assemblies, PdbService pdbs, string path, bool lowered, ICache? cache, CancellationToken cancellationToken)
+    {
+        var symbols = await SymbolTree.ResolveAsync(solution, path, cancellationToken);
+        var members = new List<DecompiledMember>();
+        foreach (var (assembly, ids) in await SymbolAssemblies.FindAsync(solution, assemblies, symbols, null, optimize: false, cancellationToken))
+            members.AddRange(await Task.Run(() => Decompile(assembly, ids, assembly.Compiled ? null : pdbs.FindPdb(assembly.Path.Value), lowered, cache), cancellationToken));
+        return members.Count > 0 ? members : throw new McpException($"'{path}' has no code to decompile: pick a type or a member.");
     }
 
     /// <param name="lowered">Decompiles without rebuilding what the compiler lowered, and adds the generated types a method's code lives in.</param>

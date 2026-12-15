@@ -18,7 +18,7 @@ public sealed class SymbolAsmTool(WorkspaceService workspace, AssemblyLoader ass
     // Not read-only: a workload runs code of the project.
     [McpServerTool(Name = "symbol_asm")]
     [Description("Compiles the declaring project from its current source and disassembles the native code the JIT generates for a type, method, "
-        + "property or event declared in it. " + JitDisassembler.ResultDescription + " With typeArguments, generic code compiles for those instead, "
+        + "property or event declared in it; for one of a referenced assembly, such as a package's, the code of that assembly. " + JitDisassembler.ResultDescription + " With typeArguments, generic code compiles for those instead, "
         + "as each value type gets code of its own. With pgoWorkload, the code is what long-running code gets: Tier1, with Dynamic PGO's guarded "
         + "devirtualization and block layout, and static readonly fields as constants.")]
     private async Task<PagedResult<MethodAsm>> GetAsmAsync(
@@ -45,27 +45,46 @@ public sealed class SymbolAsmTool(WorkspaceService workspace, AssemblyLoader ass
             typeArguments.Count > 0 ? await BindTypeArgumentsAsync(solution, (await SymbolTree.ResolveAsync(solution, symbol, cancellationToken))[0], typeArguments, cancellationToken) : [],
             pgoWorkload is null ? null : await WorkloadAsync(solution, assemblies, pgoWorkload, cancellationToken));
         return await SymbolIlTool.DisassembleAsync(solution, assemblies, symbol, (assembly, ids) => JitDisassembler.Disassemble(assembly, ids, options, cache),
-            optimize: true, referenced: false, cancellationToken);
+            optimize: true, cancellationToken);
     }
 
     /// <summary>
     /// Binds type names as code where the symbol is declared would write them, with that file's usings, such as "float", "List&lt;int&gt;" or
-    /// "Vec2?", to the assembly-qualified names the runtime resolves.
+    /// "Vec2?", to the assembly-qualified names the runtime resolves. A referenced assembly's symbol has no such file: the names bind at the end
+    /// of a file of a project that references the assembly, with that file's usings.
     /// </summary>
     internal static async Task<IReadOnlyList<string>> BindTypeArgumentsAsync(Solution solution, ISymbol symbol, IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
         if (names.Count == 0)
             return [];
 
-        if (symbol.Locations.FirstOrDefault(location => location.IsInSource) is not { SourceTree: { } tree } location
-            || symbol.ContainingAssembly is not { } assembly || solution.GetProject(assembly, cancellationToken) is not { } project)
-            throw new McpException($"{symbol.ToDisplayString()} takes no type arguments: pick a type or method declared in the solution.");
+        if (await BindingSiteAsync(solution, symbol, cancellationToken) is not { } site)
+            throw new McpException($"{symbol.ToDisplayString()} takes no type arguments: pick a type or method of the solution or of an assembly it references.");
 
-        var model = (await project.GetCompilationAsync(cancellationToken))!.GetSemanticModel(tree);
-        return [.. names.Select(name => model.GetSpeculativeTypeInfo(location.SourceSpan.Start, SyntaxFactory.ParseTypeName(name), SpeculativeBindingOption.BindAsTypeOrNamespace).Type
+        var (model, position) = site;
+        return [.. names.Select(name => model.GetSpeculativeTypeInfo(position, SyntaxFactory.ParseTypeName(name), SpeculativeBindingOption.BindAsTypeOrNamespace).Type
             is { TypeKind: not TypeKind.Error } type
                 ? AssemblyQualifiedName(type)
                 : throw new McpException($"'{name}' is not a type where {symbol.Name} is declared; qualify it, as in 'System.Single' or 'MyGame.Vec2'."))];
+    }
+
+    /// <summary>Where code names types as the symbol's own code would: its declaration, or for a referenced assembly's, the end of a file that can use it.</summary>
+    private static async Task<(SemanticModel Model, int Position)?> BindingSiteAsync(Solution solution, ISymbol symbol, CancellationToken cancellationToken)
+    {
+        if (symbol.ContainingAssembly is not { } assembly)
+            return null;
+
+        if (symbol.Locations.FirstOrDefault(location => location.IsInSource) is { SourceTree: { } tree } location)
+            return solution.GetProject(assembly, cancellationToken) is { } project ? ((await project.GetCompilationAsync(cancellationToken))!.GetSemanticModel(tree), location.SourceSpan.Start) : null;
+
+        foreach (var project in solution.Projects)
+        {
+            if (await project.GetCompilationAsync(cancellationToken) is { } compilation && compilation.GetMetadataReference(assembly) is not null
+                && compilation.SyntaxTrees.FirstOrDefault() is { } file)
+                return (compilation.GetSemanticModel(file), (await file.GetRootAsync(cancellationToken)).FullSpan.End);
+        }
+
+        return null;
     }
 
     /// <summary>The name that Type.GetType resolves, as in "System.Collections.Generic.List`1[[System.Int32, System.Runtime]], System.Runtime".</summary>

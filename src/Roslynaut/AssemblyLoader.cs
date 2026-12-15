@@ -164,7 +164,11 @@ public sealed class AssemblyLoader(int capacity = 32) : IDisposable
     /// The file of a referenced assembly, with code: a referenced package's lib\ assembly, or the framework's own of the server's runtime.
     /// Null for assemblies of the solution's own projects, which have no file until they are built.
     /// </summary>
-    public static async Task<string?> FindFileAsync(Solution solution, IAssemblySymbol assembly, CancellationToken cancellationToken)
+    public static async Task<string?> FindFileAsync(Solution solution, IAssemblySymbol assembly, CancellationToken cancellationToken) =>
+        (await FindReferenceAsync(solution, assembly, cancellationToken))?.Path;
+
+    /// <summary>The file with code of a referenced assembly, as <see cref="FindFileAsync"/> finds it, with a compilation that references it.</summary>
+    private static async Task<(string Path, Compilation Compilation)?> FindReferenceAsync(Solution solution, IAssemblySymbol assembly, CancellationToken cancellationToken)
     {
         foreach (var project in solution.Projects)
         {
@@ -173,10 +177,35 @@ public sealed class AssemblyLoader(int capacity = 32) : IDisposable
                 continue;
 
             var framework = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(object).Assembly.Location)!, $"{assembly.Name}.dll");
-            return ImplementationOf(path) ?? (File.Exists(framework) ? framework : null);
+            return (ImplementationOf(path) ?? (File.Exists(framework) ? framework : null)) is { } file ? (file, compilation) : null;
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The file with the code of a referenced assembly's symbol, as <see cref="FindFileAsync"/> finds it, past type forwarders to the assembly
+    /// that defines its type; with the packages of a project that references it as its dependencies, which a runtime would not find beside a
+    /// package's file in the NuGet cache. Null for the solution's own symbols, and an assembly without such a file.
+    /// </summary>
+    public async Task<LoadedAssembly?> ReadReferencedAsync(Solution solution, ISymbol symbol, CancellationToken cancellationToken)
+    {
+        if (symbol.ContainingAssembly is not { } assembly || await FindReferenceAsync(solution, assembly, cancellationToken) is not { } reference)
+            return null;
+
+        var (path, compilation) = reference;
+        if ((symbol as INamedTypeSymbol ?? symbol.ContainingType) is { } type)
+            path = DefinerOf(path, type);
+
+        var dependencies = new Dictionary<string, string>();
+        foreach (var other in compilation.References.OfType<PortableExecutableReference>())
+        {
+            if (other.FilePath is { } file && ImplementationOf(file) is { } implementation
+                && compilation.GetAssemblyOrModuleSymbol(other) is IAssemblySymbol { Name: var name })
+                dependencies.TryAdd(name, implementation);
+        }
+
+        return Read(path) with { Dependencies = new(dependencies) };
     }
 
     /// <summary>The assembly that defines a type, past type forwarders, such as from System.Runtime.dll to System.Private.CoreLib.dll.</summary>
