@@ -60,7 +60,7 @@ public class AssemblyTests : EndToEndTest
         (await BuiltAsync("Circle.Radius")).Should().Equal("System.Double Shapes.Circle::get_Radius()");
         (await CompiledAsync("Shapes.Square")).Should().Equal("System.Void Shapes.Square::.ctor(System.Double)", "System.String Shapes.Square::get_Name()");
         (await Server.CallFailingAsync("symbol_il", new() { ["projectPath"] = Sample.Solution, ["symbol"] = "ShapeMath.TotalArea.total" }))
-            .Should().Be("An error occurred invoking 'symbol_il': 'ShapeMath.TotalArea.total' has no IL: pick a type, method, property or event declared in the project.");
+            .Should().Be("An error occurred invoking 'symbol_il': 'ShapeMath.TotalArea.total' has no IL: pick a type, method, property or event.");
     }
 
     // Top-level statements compile into Program.<Main>$, as stack traces name it too, with the lambda they start a thread with.

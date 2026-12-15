@@ -30,8 +30,7 @@ internal static class CodeScope
         }
 
         var symbols = await SymbolTree.ResolveAsync(solution, scope, cancellationToken);
-        if (!symbols.Any(symbol => symbol.Locations.Any(location => location.IsInSource)))
-            throw new ModelContextProtocol.McpException($"'{scope}' is declared in a referenced assembly, not in the solution's source, which is what a scope searches.");
+        SymbolTree.RequireSource(symbols);
 
         var declarations = new List<(Document, TextSpan?)>();
         foreach (var reference in symbols.SelectMany(SymbolTree.DeclarationsOf))

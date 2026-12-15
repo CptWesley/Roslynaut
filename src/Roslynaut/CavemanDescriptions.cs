@@ -727,8 +727,8 @@ internal static class CavemanDescriptions
             "Type/method name, opt. partially qualified, e.g. 'Dictionary.TryGetValue'; or doc ID 'M:Ns.Type.Method(System.Int32)'. Method -> all overloads. Generic arity ('List`1', 'List<T>') must match; none -> any",
 
         // symbol_il
-        ["Compiles the declaring project from its current source and disassembles a type, method, property or event declared in it to IL. A type stands for all its methods. Every method comes with its compiler-generated helpers (async and iterator state machines, lambdas, local functions). Paged per method."] =
-            "Compile declaring proj from current source, disassemble declared type/method/property/event to IL. Type = all methods. Incl. compiler-generated helpers (async/iterator state machines, lambdas, local fns). Paged per method",
+        ["Compiles the declaring project from its current source and disassembles a type, method, property or event declared in it to IL; one of a referenced assembly, such as a package's, from that assembly. A type stands for all its methods. Every method comes with its compiler-generated helpers (async and iterator state machines, lambdas, local functions). Paged per method."] =
+            "Compile declaring proj from current source, disassemble declared type/method/property/event to IL; referenced assembly's (pkg) from its dll. Type = all methods. Incl. compiler-generated helpers (async/iterator state machines, lambdas, local fns). Paged per method",
 
         // assembly_asm
         ["Disassembles the native code the JIT generates for types or methods of any .NET assembly, such as a build output or a dependency. The code comes from the JIT of the .NET the assembly is built for (its newest installed patch; for a framework assembly, its own framework), or else of the nearest installed .NET, fully optimized, for this machine's CPU; the listing names it. Assemblies built for debugging compile unoptimized (MinOpts). Generic code is shown for reference-type arguments, as the code they all share (System.__Canon). A type stands for all its methods. Every method comes with its compiler-generated helpers (async and iterator state machines, lambdas, local functions). Paged per method."] =
@@ -821,8 +821,8 @@ internal static class CavemanDescriptions
             "1-based line in member: also start->line paths as conditions",
 
         // throws
-        ["Finds the exceptions that can leave a member: those it throws itself, those that members it calls throw (followed into source up to depth calls deep), and those that methods of referenced assemblies document with <exception>; each with where in the member it comes from and the chain of calls to the throw. Exceptions a catch on the way handles are left out. For error handling and tests, and what an API throws. It does not see exceptions the runtime raises, such as NullReferenceException, nor follow calls through interfaces or virtual members to their implementations."] =
-            "Exceptions leaving member: own throws, callees' (source, to depth), referenced <exception> docs; each w/ origin + call chain. Caught omitted. For error handling, tests. Misses runtime exceptions (NullReferenceException), interface/virtual dispatch",
+        ["Finds the exceptions that can leave a member: those it throws itself, those that members it calls throw (followed into source up to depth calls deep), and those that methods of referenced assemblies document with <exception>; each with where in the member it comes from and the chain of calls to the throw. For a member of a referenced assembly, those it documents. Exceptions a catch on the way handles are left out. For error handling and tests, and what an API throws. It does not see exceptions the runtime raises, such as NullReferenceException, nor follow calls through interfaces or virtual members to their implementations."] =
+            "Exceptions leaving member: own throws, callees' (source, to depth), referenced <exception> docs; each w/ origin + call chain. Referenced member: its docs. Caught omitted. For error handling, tests. Misses runtime exceptions (NullReferenceException), interface/virtual dispatch",
         ["How many calls deep to follow members declared in source."] =
             "Call depth into source members",
 

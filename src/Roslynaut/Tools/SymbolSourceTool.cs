@@ -85,7 +85,7 @@ public sealed class SymbolSourceTool(WorkspaceService workspace, AssemblyLoader 
             || symbol.ContainingAssembly is not { } assembly || await AssemblyLoader.FindFileAsync(solution, assembly, cancellationToken) is not { } path)
             throw new McpException($"{symbol.ToDisplayString()} is neither declared in source nor a type or member of a referenced assembly.");
 
-        path = DefinerOf(assemblies, path, type);
+        path = assemblies.DefinerOf(path, type);
         var module = assemblies.Read(path).Module;
         MemberTokens tokens;
         lock (module)
@@ -127,28 +127,6 @@ public sealed class SymbolSourceTool(WorkspaceService workspace, AssemblyLoader 
         var text = await node.SyntaxTree.GetTextAsync(cancellationToken);
         var start = text.Lines.GetLineFromPosition(node.SpanStart).Start;
         return new(symbol.ToDisplayString(), SourceLocation.From(node.GetLocation()), text.ToString(TextSpan.FromBounds(start, node.Span.End)), document);
-    }
-
-    /// <summary>The assembly that defines a type, past type forwarders, such as from System.Runtime.dll to System.Private.CoreLib.dll.</summary>
-    private static string DefinerOf(AssemblyLoader assemblies, string path, INamedTypeSymbol type)
-    {
-        while (type.ContainingType is { } outer)
-            type = outer;
-
-        var name = type.ContainingNamespace.IsGlobalNamespace ? type.MetadataName : $"{type.ContainingNamespace.ToDisplayString()}.{type.MetadataName}";
-        for (var hops = 0; hops < 8; hops++)
-        {
-            var module = assemblies.Read(path).Module;
-            ExportedType? forwarder;
-            lock (module)
-                forwarder = module.ExportedTypes.FirstOrDefault(exported => exported.IsForwarder && exported.FullName == name);
-            if (forwarder is null)
-                return path;
-
-            path = Path.Combine(Path.GetDirectoryName(path)!, $"{forwarder.Scope.Name}.dll");
-        }
-
-        return path;
     }
 
     /// <summary>

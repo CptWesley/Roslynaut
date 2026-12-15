@@ -41,7 +41,7 @@ public sealed class UnusedSymbolsTool(WorkspaceService workspace, ResultCache ca
         {
             var roots = scope is null
                 ? await SymbolTree.GetRootNamespacesAsync(solution, cancellationToken)
-                : (await SymbolTree.ResolveAsync(solution, scope, cancellationToken)).Select(SymbolTree.TypeOrSelf);
+                : await SymbolTree.ResolveScopeAsync(solution, scope, cancellationToken);
             symbols = SymbolTree.GetDescendantsAsync(solution, roots, includeLocals: false, cancellationToken);
         }
 

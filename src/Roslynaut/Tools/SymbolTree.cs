@@ -38,6 +38,34 @@ internal static partial class SymbolTree
         return resolved.Count > 0 ? resolved : throw new McpException(await NotFoundAsync(solution, path, segments, compilations, own, deepest, cancellationToken));
     }
 
+    public static bool IsInSource(ISymbol symbol) => symbol.Locations.Any(location => location.IsInSource);
+
+    /// <summary>
+    /// That a tool that needs a symbol's declaration cannot take one of a referenced assembly, as a path or a position can name, with the
+    /// tools that read such a symbol instead.
+    /// </summary>
+    public static McpException NotInSource(ISymbol symbol) => new(
+        $"{symbol.ToDisplayString()} is declared in {(symbol.ContainingAssembly is { } assembly ? $"the referenced assembly {assembly.Name}" : "a referenced assembly")}, "
+        + "not in the solution's source: symbol_source, decompile and symbol_il read its code.");
+
+    /// <summary>
+    /// The symbols whose declarations a scope looks into: those the path names, or for a variable its type. Throws <see cref="NotInSource"/>
+    /// for a referenced assembly's, whose members the solution's analyses do not cover.
+    /// </summary>
+    public static async Task<List<ISymbol>> ResolveScopeAsync(Solution solution, string scope, CancellationToken cancellationToken)
+    {
+        List<ISymbol> roots = [.. (await ResolveAsync(solution, scope, cancellationToken)).Select(TypeOrSelf)];
+        RequireSource(roots);
+        return roots;
+    }
+
+    /// <summary>Throws <see cref="NotInSource"/> when none of the symbols is declared in source.</summary>
+    public static void RequireSource(IReadOnlyCollection<ISymbol> symbols)
+    {
+        if (symbols.Count > 0 && !symbols.Any(IsInSource))
+            throw NotInSource(symbols.First());
+    }
+
     /// <summary>
     /// The symbols that the path names, from candidates for its first segment, matching each later segment among the children. Keeps in
     /// <paramref name="deepest"/> the symbols that matched the most segments, with the index of the segment their children did not match.

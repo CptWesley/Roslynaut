@@ -45,7 +45,7 @@ public sealed class SymbolAsmTool(WorkspaceService workspace, AssemblyLoader ass
             typeArguments.Count > 0 ? await BindTypeArgumentsAsync(solution, (await SymbolTree.ResolveAsync(solution, symbol, cancellationToken))[0], typeArguments, cancellationToken) : [],
             pgoWorkload is null ? null : await WorkloadAsync(solution, assemblies, pgoWorkload, cancellationToken));
         return await SymbolIlTool.DisassembleAsync(solution, assemblies, symbol, (assembly, ids) => JitDisassembler.Disassemble(assembly, ids, options, cache),
-            optimize: true, cancellationToken);
+            optimize: true, referenced: false, cancellationToken);
     }
 
     /// <summary>

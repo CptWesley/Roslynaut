@@ -126,6 +126,33 @@ public class IlTests
             .Should().Contain("System.Int32 Program::<Main>$(System.String[])").And.Contain(name => name.Contains("::<<Main>$>b__"));
     }
 
+    // A referenced assembly's method comes from the assembly itself, not from a compilation.
+    [Test]
+    public async Task SymbolIl_OfAReferencedMethod_ComesFromItsAssembly()
+    {
+        (await SymbolIlAsync("System.Math.Max(int, int)")).Should().ContainSingle()
+            .Which.Method.Should().Be("System.Int32 System.Math::Max(System.Int32,System.Int32)");
+    }
+
+    // A project references the targeting pack's reference assemblies, which have no code: the runtime's System.Runtime.dll forwards Math to
+    // System.Private.CoreLib.
+    [Test]
+    public async Task SymbolIl_ThroughAReferenceAssembly_ComesFromTheAssemblyItForwardsTo()
+    {
+        var packs = Path.Combine(Path.GetDirectoryName(DotnetCli.Executable)!, "packs", "Microsoft.NETCore.App.Ref");
+        var reference = Directory.Exists(packs) ? Directory.EnumerateFiles(packs, "System.Runtime.dll", SearchOption.AllDirectories).FirstOrDefault() : null;
+        Assume.That(reference, Is.Not.Null, "Needs a targeting pack.");
+        var solution = new AdhocWorkspace().AddProject("Test", LanguageNames.CSharp)
+            .WithCompilationOptions(new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddMetadataReference(MetadataReference.CreateFromFile(reference!))
+            .AddDocument("Test.cs", "class C { }").Project.Solution;
+
+        var max = (await SymbolIlAsync("System.Math.Max(int, int)", solution)).Should().ContainSingle().Subject;
+
+        max.Method.Should().Be("System.Int32 System.Math::Max(System.Int32,System.Int32)");
+        max.IL.Should().NotContain("throw");
+    }
+
     [Test]
     public async Task SymbolIl_SymbolWithoutIL_Throws()
     {

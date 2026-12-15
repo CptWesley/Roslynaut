@@ -43,7 +43,7 @@ public sealed class CodeMetricsTool(WorkspaceService workspace, ResultCache cach
             ? (await SymbolTree.GetRootNamespacesAsync(solution, cancellationToken)).ToList()
             : scope.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
                 ? await TypesInAsync(await WorkspaceService.GetDocumentAsync(solution, scope, cancellationToken), cancellationToken)
-                : [.. (await SymbolTree.ResolveAsync(solution, scope, cancellationToken)).Select(SymbolTree.TypeOrSelf)];
+                : await SymbolTree.ResolveScopeAsync(solution, scope, cancellationToken);
 
         var symbols = new List<ISymbol>(roots.Where(root => root is not INamespaceSymbol));
         await foreach (var symbol in SymbolTree.GetDescendantsAsync(solution, roots, includeLocals: false, cancellationToken))

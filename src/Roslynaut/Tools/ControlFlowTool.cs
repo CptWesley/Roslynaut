@@ -34,6 +34,7 @@ public sealed class ControlFlowTool(WorkspaceService workspace) : IMcpTool
 
     internal static async Task<ControlFlow> AnalyzeAsync(Solution solution, ISymbol symbol, int? toLine, CancellationToken cancellationToken)
     {
+        SymbolTree.RequireSource([symbol]);
         var declaration = SymbolTree.DeclarationsOf(symbol).FirstOrDefault()
             ?? throw new McpException($"{symbol.ToDisplayString()} is not declared in source.");
         var node = await declaration.GetSyntaxAsync(cancellationToken);
