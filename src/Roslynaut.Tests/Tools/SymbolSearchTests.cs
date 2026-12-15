@@ -54,6 +54,59 @@ public class SymbolSearchTests
         children.Distinct().Select(TestSolution.PathOf).Should().BeEquivalentTo("Shapes.Circle", "Shapes.Internal", "Shapes.App");
     }
 
+    // A path that names nothing in source names the referenced assemblies' types and members, qualified as far as wanted, with generics as
+    // code writes them, without their type parameters' names, or by metadata name.
+    [TestCase("System.Collections.Generic.List<T>", "T:System.Collections.Generic.List`1")]
+    [TestCase("Generic.List<T>", "T:System.Collections.Generic.List`1")]
+    [TestCase("list<int>", "T:System.Collections.Generic.List`1")]
+    [TestCase("List<>", "T:System.Collections.Generic.List`1")]
+    [TestCase("System.Collections.Generic.List`1", "T:System.Collections.Generic.List`1")]
+    [TestCase("Dictionary<,>", "T:System.Collections.Generic.Dictionary`2")]
+    [TestCase("Dictionary<TKey, TValue>.TryGetValue", "M:System.Collections.Generic.Dictionary`2.TryGetValue(`0,`1@)")]
+    [TestCase("Dictionary`2.KeyCollection", "T:System.Collections.Generic.Dictionary`2.KeyCollection")]
+    [TestCase("System.Math.Max(int, int)", "M:System.Math.Max(System.Int32,System.Int32)")]
+    [TestCase("Enumerable.Select``2(IEnumerable<TSource>, Func<TSource, TResult>)", "M:System.Linq.Enumerable.Select``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1})")]
+    [TestCase("List<T>..ctor()", "M:System.Collections.Generic.List`1.#ctor")]
+    public async Task ResolveSymbolPath_FindsReferencedAssemblySymbols(string path, string id)
+    {
+        var solution = TestSolution.Create("class C { }").Projects.Single()
+            .AddMetadataReference(MetadataReference.CreateFromFile(typeof(Enumerable).Assembly.Location)).Solution;
+
+        (await SymbolTree.ResolveAsync(solution, path, CancellationToken.None)).Select(symbol => symbol.GetDocumentationCommentId()).Should().Equal(id);
+    }
+
+    [Test]
+    public async Task ResolveSymbolPath_OfAGenericTypeInSource_TakesItsArity()
+    {
+        var solution = TestSolution.Create("namespace Boxes { class Box<T> { void Put<U>(U item) { } } class Box { } }");
+
+        (await SymbolTree.ResolveAsync(solution, "Box`1", CancellationToken.None)).Should().ContainSingle().Which.Should().BeAssignableTo<INamedTypeSymbol>().Which.Arity.Should().Be(1);
+        (await SymbolTree.ResolveAsync(solution, "Box<>.Put``1", CancellationToken.None)).Should().ContainSingle().Which.Name.Should().Be("Put");
+    }
+
+    // The source's declarations come first: a type of its own hides a referenced one of the same name.
+    [Test]
+    public async Task ResolveSymbolPath_PrefersTheSourceToReferencedAssemblies()
+    {
+        var solution = TestSolution.Create("namespace App { class Math { public static int Max(int a, int b) => a; } }");
+
+        (await SymbolTree.ResolveAsync(solution, "Math.Max", CancellationToken.None)).Should().ContainSingle().Which.Locations.Should().OnlyContain(location => location.IsInSource);
+        (await SymbolTree.ResolveAsync(solution, "System.Math.Max(int, int)", CancellationToken.None)).Should().ContainSingle().Which.Locations.Should().OnlyContain(location => location.IsInMetadata);
+    }
+
+    // Projects that reference the same assembly each have a symbol of it.
+    [Test]
+    public async Task ResolveSymbolPath_OfAnAssemblyThatProjectsShare_FindsEachSymbolOnce()
+    {
+        var lib = TestSolution.Create("namespace Lib { public class A { } }").Projects.Single();
+        var solution = lib.Solution.AddProject("App", "App", LanguageNames.CSharp)
+            .WithCompilationOptions(lib.CompilationOptions!.WithMetadataImportOptions(MetadataImportOptions.All))
+            .AddMetadataReference(MetadataReference.CreateFromFile(typeof(object).Assembly.Location))
+            .AddDocument("App.cs", "namespace App { class B { } }").Project.Solution;
+
+        (await SymbolTree.ResolveAsync(solution, "System.String.Format(string, object)", CancellationToken.None)).Should().ContainSingle();
+    }
+
     // Top-level statements compile into Program.<Main>$, as results name them; their locals are its own, not those of the types beside them.
     [Test]
     public async Task ResolveSymbolPath_ReachesTopLevelStatements()

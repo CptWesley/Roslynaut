@@ -23,7 +23,7 @@ internal static class ToolDefaults
     public const string Column = "1-based column number of the symbol.";
     // Repeated in many tools' schemas, so every word costs agents' context many times over; the server instructions say the same at length.
     public const string SymbolPath = "Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' "
-        + "for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]'. "
+        + "for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]', or a referenced assembly's 'List<T>.Add'. "
         + "A result's Container + '.' + Name is a path.";
     public const string Target = "The symbol, by path; or leave this out and give filePath, line and column. " + SymbolPath;
     public const string TargetFilePath = "With line and column, instead of a symbol path: the C# file that contains the symbol.";

@@ -220,6 +220,9 @@ public class NavigationTests
     [TestCase("Circle.Aera", "No symbol found for 'Circle.Aera'. Closest paths: 'Shapes.Circle.Area()', *")]
     [TestCase("Shapez", "No symbol found for 'Shapez'. Closest paths: 'Shapes', 'Shapes.Shape', 'Shapes.IShape'.")]
     [TestCase("Hexagon", "No symbol found for 'Hexagon'.")]
+    [TestCase("Use.Grow.circel", "No symbol found for 'Use.Grow.circel'. Closest paths: 'Shapes.Use.Grow(Shapes.Circle).circle', 'Shapes.Circle'.")]
+    [TestCase("System.Collections.Generic.Lst<T>", "No symbol found for 'System.Collections.Generic.Lst<T>'. Closest paths: 'System.Collections.Generic.List<T>', *")]
+    [TestCase("Generic.List<T>.AddRnge", "No symbol found for 'Generic.List<T>.AddRnge'. Closest paths: 'System.Collections.Generic.List<T>.AddRange(IEnumerable<T>)'*")]
     public async Task SymbolPaths_ThatMatchNothing_NameTheClosest(string path, string message) =>
         await FluentActions.Awaiting(() => Resolve(path)).Should().ThrowAsync<McpException>().WithMessage(message);
 }

@@ -39,16 +39,16 @@ internal static class CavemanDescriptions
         // list_symbols
         ["Lists the symbols declared in a symbol: a namespace's namespaces and types, a type's members, a method's or indexer's parameters and locals. For a variable, field or other property it lists the members of its type. Paged."] =
             "Symbols in symbol: namespace->namespaces+types; type->members; method/indexer->params+locals; var/field/prop->its type's members. Paged",
-        ["Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]'. A result's Container + '.' + Name is a path."] =
-            "Symbol path: dotted, partial ok; 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'Type..ctor', 'Type.this[int]'; result Container+'.'+Name=path",
+        ["Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]', or a referenced assembly's 'List<T>.Add'. A result's Container + '.' + Name is a path."] =
+            "Symbol path: dotted, partial ok; 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'Type..ctor', 'Type.this[int]', lib 'List<T>.Add'; result Container+'.'+Name=path",
 
         // find_symbols
         ["Searches symbols (namespaces, types, members, parameters, locals) by name and structure (attribute, base type, type, accessibility, modifiers) in the whole solution or within a scope. Outer symbols come first. Paged."] =
             "Find symbols (namespaces..locals) by name+structure (attribute, base type, type, accessibility, modifiers) in solution/scope; outer first. Paged",
         ["Case-insensitive .NET regular expression matched against symbol names, e.g. 'cache', '^Get.*Async$' or 'path|file'. A query with a dot also matches full names that end in the symbol's name, e.g. 'Tools.ResultCache' or 'MyNamespace.Outer.Nested'. Omit to return everything in scope."] =
             "Case-insensitive .NET regex on names, e.g. '^Get.*Async$'; w/ dot matches full-name suffix: 'Tools.ResultCache'. Omit=all",
-        ["Optional path of a C# file, or a symbol path to search within. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]'. A result's Container + '.' + Name is a path."] =
-            "Opt scope: C# file|symbol path. Symbol path: dotted, partial ok; 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'Type..ctor', 'Type.this[int]'; result Container+'.'+Name=path",
+        ["Optional path of a C# file, or a symbol path to search within. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]', or a referenced assembly's 'List<T>.Add'. A result's Container + '.' + Name is a path."] =
+            "Opt scope: C# file|symbol path. Symbol path: dotted, partial ok; 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'Type..ctor', 'Type.this[int]', lib 'List<T>.Add'; result Container+'.'+Name=path",
         ["Kind of symbols to return. Variable means locals and parameters."] =
             "Symbol kind. Variable=locals+params",
         ["Optional regex for the name of an attribute the symbol has, with or without 'Attribute', e.g. 'Obsolete' or '^(Test|Fact)$'."] =
@@ -65,8 +65,8 @@ internal static class CavemanDescriptions
         // definition
         ["Resolves a symbol: its signature, documentation (with <inheritdoc/> expanded, and inherited by an undocumented override or implementation) and declaration locations (go to definition + hover). For a symbol from a referenced assembly, AssemblyPath is the file to pass to assembly_il, assembly_asm or decompile; and if its PDB leads to source, Locations point into local copies of the files that Sources describe."] =
             "Resolve symbol: signature, docs (inheritdoc expanded, undocumented overrides inherit), decl locations (go to definition+hover). Referenced assembly: AssemblyPath for assembly_il/assembly_asm/decompile; PDB source->Locations in local copies (Sources)",
-        ["The symbol, by path; or leave this out and give filePath, line and column. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]'. A result's Container + '.' + Name is a path."] =
-            "Symbol path, or omit + filePath+line+column. Symbol path: dotted, partial ok; 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'Type..ctor', 'Type.this[int]'; result Container+'.'+Name=path",
+        ["The symbol, by path; or leave this out and give filePath, line and column. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]', or a referenced assembly's 'List<T>.Add'. A result's Container + '.' + Name is a path."] =
+            "Symbol path, or omit + filePath+line+column. Symbol path: dotted, partial ok; 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'Type..ctor', 'Type.this[int]', lib 'List<T>.Add'; result Container+'.'+Name=path",
         ["With line and column, instead of a symbol path: the C# file that contains the symbol."] =
             "C# file of symbol, w/ line+column instead of symbol path",
         ["1-based line number."] =
@@ -121,8 +121,8 @@ internal static class CavemanDescriptions
         // unused_symbols
         ["Finds types and members declared in source that nothing references, not even the code under #if that the load leaves out; the members of an unused type are left out, and so is generated code. Public ones are left out unless asked for, as they can be used from outside. So are overrides, interface implementations, constructors, entry points and their types, and symbols with attributes, as frameworks, serializers or reflection may use those. Paged."] =
             "Unused source types/members: no refs, even in #if code load skips. Skips: unused type's members, generated, public (unless asked), overrides, interface impls, ctors, entry points+their types, attributed (framework/serializer/reflection). Paged",
-        ["Optional path of a C# file, or a symbol path, to search within. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]'. A result's Container + '.' + Name is a path."] =
-            "Opt scope: C# file|symbol path. Symbol path: dotted, partial ok; 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'Type..ctor', 'Type.this[int]'; result Container+'.'+Name=path",
+        ["Optional path of a C# file, or a symbol path, to search within. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]', or a referenced assembly's 'List<T>.Add'. A result's Container + '.' + Name is a path."] =
+            "Opt scope: C# file|symbol path. Symbol path: dotted, partial ok; 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'Type..ctor', 'Type.this[int]', lib 'List<T>.Add'; result Container+'.'+Name=path",
         ["Include symbols that are visible outside the assembly too."] =
             "Incl symbols visible outside assembly",
 
@@ -163,8 +163,8 @@ internal static class CavemanDescriptions
         // code_metrics
         ["Measures code, most complex first. Members: the cyclomatic complexity, lines, parameters and deepest nesting of each method, constructor, operator, or property or event with code. Types: their member count, lines, total and highest member complexity, and class coupling: how many other types they use. In the whole solution, a file or a symbol. Generated code, such as source generators' output and files marked auto-generated, is left out unless asked for, and so are the generated parts of partial types. Paged."] =
             "Code metrics, most complex first. Members: cyclomatic complexity, lines, params, max nesting per method/ctor/operator/prop|event w/ body. Types: member count, lines, total+max member complexity, class coupling (# types used). Solution/file/symbol. Generated code (source generators, auto-generated) + generated partial parts excluded unless asked. Paged",
-        ["Optional path of a C# file, or a symbol path, to measure within. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]'. A result's Container + '.' + Name is a path."] =
-            "Opt scope: C# file|symbol path. Symbol path: dotted, partial ok; 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'Type..ctor', 'Type.this[int]'; result Container+'.'+Name=path",
+        ["Optional path of a C# file, or a symbol path, to measure within. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]', or a referenced assembly's 'List<T>.Add'. A result's Container + '.' + Name is a path."] =
+            "Opt scope: C# file|symbol path. Symbol path: dotted, partial ok; 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'Type..ctor', 'Type.this[int]', lib 'List<T>.Add'; result Container+'.'+Name=path",
         ["Members or Types."] =
             "Members|Types",
         ["Measure generated code too, and count the generated parts of partial types."] =
@@ -175,8 +175,8 @@ internal static class CavemanDescriptions
             "Regex text search of solution C# files incl generated (not on disk); opt file/project/symbol decl. Each match once per start line, numbered lines+context. Paged",
         ["A .NET regular expression; ^ and $ match at line ends, and it can span lines, e.g. 'async void' or 'catch\\s*\\{\\s*\\}'."] =
             ".NET regex; ^ $ at line ends; may span lines, e.g. 'catch\\s*\\{\\s*\\}'",
-        ["Optional scope: a C# file, a project name, or a symbol path to search only its declaration; without it, every file of the solution, generated ones included. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]'. A result's Container + '.' + Name is a path."] =
-            "Opt scope: C# file, project name or symbol path (decl only); omit=all files incl generated. Symbol path: dotted, partial ok; 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'Type..ctor', 'Type.this[int]'; result Container+'.'+Name=path",
+        ["Optional scope: a C# file, a project name, or a symbol path to search only its declaration; without it, every file of the solution, generated ones included. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]', or a referenced assembly's 'List<T>.Add'. A result's Container + '.' + Name is a path."] =
+            "Opt scope: C# file, project name or symbol path (decl only); omit=all files incl generated. Symbol path: dotted, partial ok; 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'Type..ctor', 'Type.this[int]', lib 'List<T>.Add'; result Container+'.'+Name=path",
         ["How many lines of context to show before and after each match."] =
             "Context lines before+after match",
         ["Match case."] =
@@ -295,7 +295,7 @@ internal static class CavemanDescriptions
             "Run built program, count exact calls to its libraries' methods per thread: total, /sec, per marker call. (process_cpu = time.) +few ns/call. Runs instrumented copies -> build first; build untouched, temp deps.json beside program. Own assembly not countable",
         ["The program's .dll in its build output, or its .exe beside it, e.g. 'src/Game/bin/Release/net10.0/Game.dll'."] =
             "Program .dll in build output or .exe beside, e.g. 'src/Game/bin/Release/net10.0/Game.dll'",
-        ["The methods to count, by symbol path: a property counts its accessors, a type all its methods. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]'. A result's Container + '.' + Name is a path."] =
+        ["The methods to count, by symbol path: a property counts its accessors, a type all its methods. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]', or a referenced assembly's 'List<T>.Add'. A result's Container + '.' + Name is a path."] =
             "Methods to count, symbol paths: property = accessors, type = all methods. E.g. 'OrderService.Submit(Order)', 'OrderService..ctor'",
         ["Optional: a method to count the others per call of, by symbol path, such as the one that runs a frame."] =
             "Opt marker method (symbol path): counts per its call, e.g. frame loop",
@@ -541,8 +541,8 @@ internal static class CavemanDescriptions
         // find_tests
         ["Finds NUnit, xUnit, MSTest and TUnit test methods: all of them, or those that use a symbol (for a type, any of its members), directly or through up to 3 calls in between. Each comes with its project and a Filter for run_tests. Paged."] =
             "Find NUnit/xUnit/MSTest/TUnit tests: all, or using symbol (type -> any member), direct or via <=3 calls. Each w/ project + run_tests Filter. Paged",
-        ["Optional: only tests that use this symbol. The symbol, by path; or leave this out and give filePath, line and column. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]'. A result's Container + '.' + Name is a path."] =
-            "Opt: only tests using this symbol, by path; or omit + filePath, line, column. Path dotted, opt partly qualified, e.g. 'OrderService.Submit(Order)' (overload), 'OrderService.Submit.order' (param/local), 'OrderService..ctor', 'Type.this[int]'. Container + '.' + Name = path",
+        ["Optional: only tests that use this symbol. The symbol, by path; or leave this out and give filePath, line and column. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]', or a referenced assembly's 'List<T>.Add'. A result's Container + '.' + Name is a path."] =
+            "Opt: only tests using this symbol, by path; or omit + filePath, line, column. Path dotted, opt partly qualified, e.g. 'OrderService.Submit(Order)' (overload), 'OrderService.Submit.order' (param/local), 'OrderService..ctor', 'Type.this[int]', lib 'List<T>.Add'. Container + '.' + Name = path",
 
         // affected_tests
         ["Finds the tests a change can affect: maps the lines of C# files that differ from a git commit (uncommitted changes by default, new untracked files included) to the members they are in, then finds the tests that use those members, directly or through up to 3 calls in between, as find_tests does. Returns the changed members, the tests, and one Filter for run_tests that runs them all; and the members added and removed since that commit, as for reviewing a branch or writing its description."] =
@@ -745,8 +745,8 @@ internal static class CavemanDescriptions
         // type_layout
         ["Shows where the runtime puts the fields of a class or struct declared in the solution, compiled from current source: each field's offset, as the JIT's code addresses it (symbol_asm), and size, base types' fields included; the padding between them; the size of an object or struct; and the 64-byte cache line each field starts in. Laid out by the .NET the project is built for, as symbol_asm compiles with, without running any of its code."] =
             "Field layout of solution class/struct, current source: offset (as symbol_asm code addresses) + size per field, base fields incl; padding; object/struct size; 64-byte cache line per field. Target .NET layout; no code run",
-        ["The class or struct, by symbol path. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]'. A result's Container + '.' + Name is a path."] =
-            "Class/struct symbol path: dotted, opt partly qualified: 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'OrderService..ctor', 'Type.this[int]'. Container+'.'+Name = path",
+        ["The class or struct, by symbol path. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]', or a referenced assembly's 'List<T>.Add'. A result's Container + '.' + Name is a path."] =
+            "Class/struct symbol path: dotted, opt partly qualified: 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'OrderService..ctor', 'Type.this[int]', lib 'List<T>.Add'. Container+'.'+Name = path",
         ["Type arguments for generic code, as code where the symbol is declared would write them, such as ['float'] or ['int', 'Vec2?']: the outermost type's parameters first, then a generic method's own. Those left out are System.Object, as all reference types lay out alike."] =
             "Generic type args as written at decl, e.g. ['int', 'Vec2?']: outermost type's first, then method's own. Omitted -> System.Object (ref types lay out alike)",
 
@@ -805,8 +805,8 @@ internal static class CavemanDescriptions
         // call_paths
         ["Finds how one member reaches another through calls: the shortest call chains from 'from' to 'to', each hop with the line of its call, and the member it calls through where that is an interface or base member, as for 'how does this request reach the database' or 'can this code call that method'. Follows callers back from 'to', so calls through interfaces and overrides count; a lambda's calls count as its member's."] =
             "Shortest call chains 'from' -> 'to', each hop: call line + interface/base member called via ('how request reaches database'). Walks callers back from 'to': interface/override calls count; lambda calls = its member's",
-        ["The member the chains start at, by symbol path. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]'. A result's Container + '.' + Name is a path."] =
-            "Chain start member, symbol path: dotted, opt partly qualified: 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'OrderService..ctor', 'Type.this[int]'. Container+'.'+Name = path",
+        ["The member the chains start at, by symbol path. Symbol path: a dotted name, optionally partly qualified, e.g. 'OrderService', 'OrderService.Submit(Order)' for one overload, 'OrderService.Submit.order' for a parameter or local, 'OrderService..ctor', 'Type.this[int]', or a referenced assembly's 'List<T>.Add'. A result's Container + '.' + Name is a path."] =
+            "Chain start member, symbol path: dotted, opt partly qualified: 'OrderService.Submit(Order)' overload, 'OrderService.Submit.order' param/local, 'OrderService..ctor', 'Type.this[int]', lib 'List<T>.Add'. Container+'.'+Name = path",
         ["The member the chains end at, by symbol path."] =
             "Chain end member, symbol path",
         ["The most calls a chain may have."] =
