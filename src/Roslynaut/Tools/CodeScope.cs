@@ -29,8 +29,12 @@ internal static class CodeScope
             return [.. documents.DistinctBy(entry => entry.Item1 is SourceGeneratedDocument ? entry.Item1.Id : (object?)entry.Item1.FilePath ?? entry.Item1.Id)];
         }
 
+        var symbols = await SymbolTree.ResolveAsync(solution, scope, cancellationToken);
+        if (!symbols.Any(symbol => symbol.Locations.Any(location => location.IsInSource)))
+            throw new ModelContextProtocol.McpException($"'{scope}' is declared in a referenced assembly, not in the solution's source, which is what a scope searches.");
+
         var declarations = new List<(Document, TextSpan?)>();
-        foreach (var reference in (await SymbolTree.ResolveAsync(solution, scope, cancellationToken)).SelectMany(SymbolTree.DeclarationsOf))
+        foreach (var reference in symbols.SelectMany(SymbolTree.DeclarationsOf))
         {
             if (solution.GetDocument(reference.SyntaxTree) is { } document)
                 declarations.Add((document, (await reference.GetSyntaxAsync(cancellationToken)).FullSpan));

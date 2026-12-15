@@ -300,6 +300,10 @@ public class NavigationTests : EndToEndTest
         source.Source.Should().Be("    public static string Bye(string name) => \"Bye, \" + name + Punctuation.Exclamation;");
         source.Document.Should().Match<SourceDocument>(document => document.Origin == "Embedded" && document.Verified == true);
         source.Location.Should().Be(Sample.Location(source.Document!.FilePath!, "public static string Bye"));
+
+        foreach (var path in new[] { "Roslynaut.E2E.Greetings.Greeter.Bye", "greeter.bye(string)" })
+            (await Server.CallAsync<List<SymbolSourceTool.SymbolSource>>("symbol_source", new() { ["projectPath"] = Sample.Solution, ["symbol"] = path }))
+                .Should().BeEquivalentTo(sources, path);
     }
 
     [Test]

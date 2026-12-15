@@ -130,6 +130,16 @@ public class PdbSourceTests
     }
 
     [Test]
+    public async Task SymbolSource_OfLibraryMember_ByPath()
+    {
+        var (solution, _) = await ReferenceAsync(library, "Lib.Patterns");
+        var isAb = (await SymbolTree.ResolveAsync(solution, "Lib.Patterns.IsAb(char)", CancellationToken.None)).Should().ContainSingle().Subject;
+
+        (await SymbolSourceTool.GetPdbSourcesAsync(solution, assemblies, pdbs, isAb, CancellationToken.None)).Should().ContainSingle()
+            .Which.Source.Should().Be("    public static bool IsAb(char c) => c is 'a' or 'b';");
+    }
+
+    [Test]
     public async Task SymbolSource_OfGeneratedRegex_IsTheGeneratedImplementation()
     {
         var (solution, patterns) = await ReferenceAsync(library, "Lib.Patterns");

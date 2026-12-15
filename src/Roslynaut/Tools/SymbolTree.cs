@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using ModelContextProtocol;
@@ -6,12 +7,14 @@ using ModelContextProtocol;
 namespace Roslynaut.Tools;
 
 /// <summary>Navigates symbols by containment: namespace, type, member, then parameters and locals.</summary>
-internal static class SymbolTree
+internal static partial class SymbolTree
 {
     /// <summary>
     /// Resolves a dotted symbol path such as "Roslynaut.Tools", "WorkspaceService.GetAsync(string)" or "Program.Main.services".
     /// The first segment may name any source declaration; later segments are looked up with <see cref="GetChildrenAsync"/>.
     /// Segments match case-insensitively; a segment with a parameter or type argument list only matches that overload.
+    /// A path that names nothing in source names the namespaces and types of the referenced assemblies, and their members, the same way:
+    /// "System.Collections.Generic.List&lt;T&gt;.Add", "Generic.List`1" or "List&lt;&gt;.Add".
     /// </summary>
     public static async Task<IReadOnlyList<ISymbol>> ResolveAsync(Solution solution, string path, CancellationToken cancellationToken)
     {
@@ -21,15 +24,30 @@ internal static class SymbolTree
         var name = NameOf(segments[0]);
         // The compilations' declarations, unlike SymbolFinder's index, include what source generators declare. The Program of top-level
         // statements has no declaration of its own to find.
-        IEnumerable<ISymbol> symbols = compilations
+        var symbols = compilations
             .SelectMany(compilation => compilation.GetSymbolsWithName(candidate => candidate.Equals(name, StringComparison.OrdinalIgnoreCase), SymbolFilter.All, cancellationToken))
             .SelectMany(symbol => OwnParts(symbol, own))
-            .Concat(own.SelectMany(assembly => assembly.GlobalNamespace.GetTypeMembers(WellKnownMemberNames.TopLevelStatementsEntryPointTypeName)))
-            .Where(symbol => Matches(symbol, segments[0]))
-            .Distinct(SymbolEqualityComparer.Default);
+            .Concat(own.SelectMany(assembly => assembly.GlobalNamespace.GetTypeMembers(WellKnownMemberNames.TopLevelStatementsEntryPointTypeName)));
+        var deepest = new List<(ISymbol Symbol, int Next)>();
+        var resolved = await WalkAsync(solution, segments, symbols, deepest, cancellationToken);
+        // Source first, so a path keeps naming what it named before; a referenced assembly's symbol only where the source has none.
+        if (resolved.Count == 0)
+            resolved = await WalkAsync(solution, segments, MetadataAssemblies(compilations, own).SelectMany(assembly => IndexOf(assembly)[name]), deepest, cancellationToken);
+
+        resolved = [.. resolved.Distinct(SymbolEqualityComparer.Default).DistinctBy(DeclarationKey)];
+        return resolved.Count > 0 ? resolved : throw new McpException(await NotFoundAsync(solution, path, segments, compilations, own, deepest, cancellationToken));
+    }
+
+    /// <summary>
+    /// The symbols that the path names, from candidates for its first segment, matching each later segment among the children. Keeps in
+    /// <paramref name="deepest"/> the symbols that matched the most segments, with the index of the segment their children did not match.
+    /// </summary>
+    private static async Task<List<ISymbol>> WalkAsync(
+        Solution solution, List<string> segments, IEnumerable<ISymbol> candidates, List<(ISymbol Symbol, int Next)> deepest, CancellationToken cancellationToken)
+    {
         // Each symbol with the index of the segment its children have to match. A name can span segments, as an explicit interface
         // implementation's does (System.IDisposable.Dispose).
-        var pending = symbols.Select(symbol => (Symbol: symbol, Next: 1)).ToList();
+        var pending = candidates.Where(symbol => Matches(symbol, segments[0])).Distinct(SymbolEqualityComparer.Default).Select(symbol => (Symbol: symbol, Next: 1)).ToList();
         var resolved = new List<ISymbol>();
         while (pending.Count > 0)
         {
@@ -41,6 +59,11 @@ internal static class SymbolTree
                     resolved.Add(symbol);
                     continue;
                 }
+
+                if (deepest.Count > 0 && index > deepest[0].Next)
+                    deepest.Clear();
+                if (deepest.Count == 0 || index == deepest[0].Next)
+                    deepest.Add((symbol, index));
 
                 var children = (await GetChildrenAsync(solution, symbol, cancellationToken)).ToList();
                 // What the initializer of a field, property or local declares, such as a lambda's parameters, is in it too.
@@ -65,39 +88,94 @@ internal static class SymbolTree
             pending = next;
         }
 
-        resolved = [.. resolved.Distinct(SymbolEqualityComparer.Default).DistinctBy(DeclarationKey)];
-        return resolved.Count > 0 ? resolved : throw new McpException(NotFound(path, segments, compilations, own, cancellationToken));
+        return resolved;
     }
 
     /// <summary>
-    /// That no symbol has the path, with the paths that come closest, since agents guess paths: those of declarations named like its last
-    /// segment, spelled nearly so or as part of the other name, closest first by their last segments, so a wrong container or overload or
-    /// a typo takes one more call, not a search.
+    /// That no symbol has the path, with the paths that come closest, since agents guess paths: those of the children of the symbols the
+    /// path reached named like the segment that came next, and of declarations named like its last segment, or else of the referenced
+    /// assemblies' namespaces and types; spelled nearly so or as part of the other name, closest first by their last segments, so a wrong
+    /// container or overload or a typo takes one more call, not a search.
     /// </summary>
-    // ponytail: the compilations' declarations hold no parameters or locals, so those get no suggestions; the children of the deepest
-    // symbols the path reached would supply them.
-    private static string NotFound(string path, List<string> segments, List<Compilation> compilations, HashSet<IAssemblySymbol> own, CancellationToken cancellationToken)
+    private static async Task<string> NotFoundAsync(
+        Solution solution, string path, List<string> segments, List<Compilation> compilations, HashSet<IAssemblySymbol> own,
+        List<(ISymbol Symbol, int Next)> deepest, CancellationToken cancellationToken)
     {
         var name = NameOf(segments[^1]);
         var asked = string.Join('.', segments.Select(NameOf));
-        List<string> closest = name.Length == 0 ? [] : compilations
-            .SelectMany(compilation => compilation.GetSymbolsWithName(candidate => IsClose(candidate, name), SymbolFilter.All, cancellationToken))
-            .SelectMany(symbol => OwnParts(symbol, own))
+        // The children's names are those of the segment after what the path reached, which a parameter or local has, unlike the declarations.
+        var candidates = new List<ISymbol>();
+        foreach (var (symbol, next) in deepest)
+        {
+            if (NameOf(segments[next]) is { Length: > 0 } child)
+                candidates.AddRange((await GetChildrenAsync(solution, symbol, cancellationToken)).Where(candidate => IsClose(candidate.Name, child)));
+        }
+
+        if (name.Length > 0)
+        {
+            var declared = compilations
+                .SelectMany(compilation => compilation.GetSymbolsWithName(candidate => IsClose(candidate, name), SymbolFilter.All, cancellationToken))
+                .SelectMany(symbol => OwnParts(symbol, own)).ToList();
+            // The referenced assemblies have so many names that some contain or nearly spell almost any; so only where the source has none.
+            candidates.AddRange(declared.Count > 0
+                ? declared
+                : MetadataAssemblies(compilations, own).SelectMany(assembly => IndexOf(assembly).Where(group => IsClose(group.Key, name)).SelectMany(group => group)));
+        }
+
+        List<string> closest = [.. candidates
             .Select(symbol => (Path: PathTo(symbol), Distance: Distance(asked, NamePath(symbol, segments.Count))))
             .OrderBy(candidate => candidate.Distance).ThenBy(candidate => candidate.Path, StringComparer.Ordinal)
-            .Select(candidate => candidate.Path).Distinct().Take(5).ToList();
+            .Select(candidate => candidate.Path).Distinct().Take(5)];
         return closest is [] ? $"No symbol found for '{path}'." : $"No symbol found for '{path}'. Closest paths: {string.Join(", ", closest.Select(close => $"'{close}'"))}.";
     }
+
+    /// <summary>
+    /// The assemblies the projects reference, but not the projects themselves: those are declared in source, or copies of what is, as a
+    /// project for another framework gives.
+    /// </summary>
+    private static IEnumerable<IAssemblySymbol> MetadataAssemblies(List<Compilation> compilations, HashSet<IAssemblySymbol> own)
+    {
+        var projects = own.Select(assembly => assembly.Identity).ToHashSet();
+        return compilations.SelectMany(compilation => compilation.SourceModule.ReferencedAssemblySymbols)
+            .Where(assembly => !projects.Contains(assembly.Identity)).Distinct<IAssemblySymbol>(ReferenceEqualityComparer.Instance);
+    }
+
+    /// <summary>
+    /// The namespaces and types, nested ones too, of a referenced assembly by name. Its symbol outlives a snapshot, as compilations of the
+    /// same references share it, so the index does too.
+    /// </summary>
+    private static ILookup<string, ISymbol> IndexOf(IAssemblySymbol assembly) => Indexes.GetValue(assembly, static assembly =>
+    {
+        var symbols = new List<ISymbol>();
+        var pending = new Stack<INamespaceOrTypeSymbol>([assembly.GlobalNamespace]);
+        while (pending.TryPop(out var container))
+        {
+            foreach (var member in container is INamespaceSymbol ns ? ns.GetMembers() : container.GetTypeMembers().Cast<INamespaceOrTypeSymbol>())
+            {
+                if (!member.CanBeReferencedByName)
+                    continue;
+
+                symbols.Add(member);
+                pending.Push(member);
+            }
+        }
+
+        return symbols.ToLookup(symbol => symbol.Name, StringComparer.OrdinalIgnoreCase);
+    });
+
+    private static readonly ConditionalWeakTable<IAssemblySymbol, ILookup<string, ISymbol>> Indexes = [];
 
     private static bool IsClose(string candidate, string name) =>
         candidate.Contains(name, StringComparison.OrdinalIgnoreCase)
         || candidate.Length >= 3 && name.Contains(candidate, StringComparison.OrdinalIgnoreCase)
         || Math.Abs(candidate.Length - name.Length) <= Math.Max(2, name.Length / 3) && Distance(candidate, name) <= Math.Max(2, name.Length / 3);
 
-    /// <summary>A symbol's path, with the parameter list that picks its overload.</summary>
-    private static string PathTo(ISymbol symbol) => symbol.ContainingSymbol is { } container and not INamespaceSymbol { IsGlobalNamespace: true }
-        ? $"{SymbolEntry.PathOf(container)}.{symbol.ToDisplayString(ShortFormat)}"
-        : symbol.ToDisplayString(ShortFormat);
+    /// <summary>A symbol's path, with the parameter list that picks its overload; a parameter or local by its name alone.</summary>
+    private static string PathTo(ISymbol symbol)
+    {
+        var name = symbol is IParameterSymbol or ILocalSymbol or IRangeVariableSymbol ? symbol.Name : symbol.ToDisplayString(ShortFormat);
+        return symbol.ContainingSymbol is { } container and not INamespaceSymbol { IsGlobalNamespace: true } ? $"{SymbolEntry.PathOf(container)}.{name}" : name;
+    }
 
     /// <summary>The names of a symbol and its containers, up to count of them, as a path without parameter lists.</summary>
     private static string NamePath(ISymbol symbol, int count)
@@ -131,10 +209,13 @@ internal static class SymbolTree
     /// What tells declarations apart: a file linked into several projects declares its symbols in each, as copies with the same locations,
     /// which are one declaration to whoever names it; Roslyn's references and renames take the linked copies along. Else the symbol itself.
     /// The methods the compiler declares for a record share its location, so its id tells them apart, as Equals(object) from Equals(Person).
+    /// Projects that reference the same assembly can each have a symbol of it, whose symbols are one declaration by the assembly and id.
     /// </summary>
     public static object DeclarationKey(ISymbol symbol) => symbol.Locations is [{ IsInSource: true }, ..]
         ? (symbol.Kind, symbol.GetDocumentationCommentId(), string.Join('|', symbol.Locations.Select(location => $"{location.SourceTree?.FilePath}@{location.SourceSpan.Start}")))
-        : symbol;
+        : symbol is not INamespaceSymbol && symbol.ContainingAssembly is { } assembly && symbol.GetDocumentationCommentId() is { } id
+            ? (symbol.Kind, assembly.Identity, id)
+            : symbol;
 
     /// <summary>
     /// For a namespace, the parts of it that the projects' own assemblies declare. A project's namespace also holds what its references declare
@@ -222,8 +303,9 @@ internal static class SymbolTree
 
     private static async Task<IEnumerable<ISymbol>> GetDeclaredChildrenAsync(Solution solution, ISymbol symbol, CancellationToken cancellationToken) => symbol switch
     {
-        // Namespaces also hold every referenced assembly's types; keep the ones from source.
-        INamespaceSymbol ns => ns.GetMembers().Where(member => member.Locations.Any(location => location.IsInSource)),
+        // Namespaces in source also hold every referenced assembly's types; keep the ones from source. A referenced assembly's holds its own.
+        INamespaceSymbol ns when ns.Locations.Any(location => location.IsInSource) => ns.GetMembers().Where(member => member.Locations.Any(location => location.IsInSource)),
+        INamespaceSymbol ns => ns.GetMembers().Where(member => member.CanBeReferencedByName),
         // A generic type declares its type parameters, as a method does in its syntax, and an extension block its parameter; not so the
         // type of a variable, such as a Dictionary<string, int>.
         INamedTypeSymbol type when SymbolEqualityComparer.Default.Equals(type, type.OriginalDefinition) && type.Locations.Any(location => location.IsInSource) =>
@@ -244,7 +326,8 @@ internal static class SymbolTree
 
     /// <summary>
     /// Splits on dots outside parameter and type argument lists; a constructor's name keeps its dot, as in "Point..ctor(int)". A name may
-    /// start with the @ that escapes a keyword, as signatures give it: @class is class.
+    /// start with the @ that escapes a keyword, as signatures give it: @class is class. A metadata name's arity, as in "Dictionary`2" or a
+    /// documentation ID's "Select``2", becomes the type parameter list code writes without names: Dictionary&lt;,&gt;.
     /// </summary>
     private static List<string> Split(string path)
     {
@@ -255,14 +338,19 @@ internal static class SymbolTree
             depth += path[i] switch { '(' or '<' or '[' => 1, ')' or '>' or ']' => -1, _ => 0 };
             if (path[i] == '.' && depth == 0 && i > start)
             {
-                segments.Add(path[start..i].Trim().TrimStart('@'));
+                segments.Add(Segment(path[start..i]));
                 start = i + 1;
             }
         }
 
-        segments.Add(path[start..].Trim().TrimStart('@'));
+        segments.Add(Segment(path[start..]));
         return segments;
+
+        static string Segment(string text) => Arity().Replace(text.Trim().TrimStart('@'), match => $"<{new string(',', int.Parse(match.Groups[1].ValueSpan) - 1)}>");
     }
+
+    [GeneratedRegex(@"`{1,2}([1-9][0-9]?)")]
+    private static partial Regex Arity();
 
     // A compiler's name can start with '<', as <Main>$ does.
     private static string NameOf(string segment) => segment.IndexOfAny(['(', '<'], Math.Min(1, segment.Length)) is var end and >= 0 ? segment[..end].Trim() : segment.Trim();
@@ -278,32 +366,60 @@ internal static class SymbolTree
     // A member's name as code declares it, without its type or parameters: operator +, implicit operator int, ~Shape, extension(string).
     private static readonly SymbolDisplayFormat NameFormat = new(miscellaneousOptions: SymbolDisplayMiscellaneousOptions.UseSpecialTypes);
 
+    private static readonly SymbolDisplayFormat[] ListFormats =
+    [
+        SymbolDisplayFormat.CSharpErrorMessageFormat,
+        SymbolDisplayFormat.CSharpErrorMessageFormat.RemoveMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier),
+        ShortFormat,
+        ShortFormat.RemoveMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier),
+    ];
+
     /// <summary>
-    /// Whether a symbol has a segment's name, and its parameter or type argument list if any, with types qualified fully or not at all.
-    /// A constructor goes by its metadata name, as results give it (.ctor), or by its type's, as code writes it; an operator or a finalizer
-    /// by its metadata name (op_Addition, Finalize) or as code declares it; an explicit interface implementation by its name or by the
-    /// name of what it implements.
+    /// Whether a symbol has a segment's name, and its parameter or type argument list if any, with types qualified fully or not at all, and
+    /// with or without nullable reference annotations, as in Format(string, object) for Format(string, object?). A constructor goes by its
+    /// metadata name, as results give it (.ctor), or by its type's, as code writes it; an operator or a finalizer by its metadata name
+    /// (op_Addition, Finalize) or as code declares it; an explicit interface implementation by its name or by the name of what it implements.
     /// </summary>
     private static bool Matches(ISymbol symbol, string segment)
     {
         // An indexer is this[] by name, or this[string] with its parameter types.
         if (symbol is IPropertySymbol { IsIndexer: true } && segment.StartsWith("this[", StringComparison.OrdinalIgnoreCase))
-        {
-            return Compact(segment).Equals("this[]", StringComparison.OrdinalIgnoreCase) || new[] { symbol.ToDisplayString(), symbol.ToDisplayString(ShortFormat) }
-                .Any(display => Compact(display).EndsWith(Compact(segment), StringComparison.OrdinalIgnoreCase));
-        }
+            return Compact(segment).Equals("this[]", StringComparison.OrdinalIgnoreCase) || EndsWithList(symbol, Compact(segment));
 
         // Compact, as code can space "operator +" and "implicit operator (int, int)" either way.
         var compact = Compact(segment);
         return NamesOf(symbol).Select(Compact).Any(name => name.Length > 0 && compact.StartsWith(name, StringComparison.OrdinalIgnoreCase)
-            && (compact.Length == name.Length || compact[name.Length] is '(' or '<' && (new[] { symbol.ToDisplayString(), symbol.ToDisplayString(ShortFormat) }
-                .Any(display => Compact(display).EndsWith(compact[name.Length..], StringComparison.OrdinalIgnoreCase)) || IsConstructionOf(symbol, compact[name.Length..]))));
+            && (compact.Length == name.Length || compact[name.Length] is '(' or '<' && (EndsWithList(symbol, compact[name.Length..]) || IsConstructedWith(symbol, compact[name.Length..]))));
     }
 
-    /// <summary>Whether type arguments construct a generic type, as results give a type that code uses, such as Box&lt;string&gt; for Box&lt;T&gt;.</summary>
+    private static bool EndsWithList(ISymbol symbol, string list) =>
+        ListFormats.Any(format => Compact(symbol.ToDisplayString(format)).EndsWith(list, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Whether a type argument list constructs the symbol, followed by the parameter list of a generic method if any: Select&lt;,&gt;(IEnumerable&lt;TSource&gt;, Func&lt;TSource, TResult&gt;).</summary>
+    private static bool IsConstructedWith(ISymbol symbol, string lists)
+    {
+        if (lists is not ['<', ..])
+            return false;
+
+        var depth = 0;
+        for (var end = 0; end < lists.Length; end++)
+        {
+            depth += lists[end] switch { '<' => 1, '>' => -1, _ => 0 };
+            if (depth == 0)
+                return IsConstructionOf(symbol, lists[..(end + 1)]) && (end + 1 == lists.Length || symbol is IMethodSymbol && EndsWithList(symbol, lists[(end + 1)..]));
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether type arguments construct a generic type or method, as results give a type that code uses, such as Box&lt;string&gt; for
+    /// Box&lt;T&gt;, or as Box&lt;&gt; and Pair&lt;,&gt; name them without their type parameters.
+    /// </summary>
     private static bool IsConstructionOf(ISymbol symbol, string arguments)
     {
-        if (symbol is not INamedTypeSymbol { Arity: > 0 } type || arguments is not ['<', .. var list, '>'])
+        var arity = symbol switch { INamedTypeSymbol type => type.Arity, IMethodSymbol method => method.Arity, _ => 0 };
+        if (arity == 0 || arguments is not ['<', .. var list, '>'])
             return false;
 
         var (depth, count) = (0, 1);
@@ -313,7 +429,7 @@ internal static class SymbolTree
             count += c == ',' && depth == 0 ? 1 : 0;
         }
 
-        return count == type.Arity;
+        return count == arity;
     }
 
     private static IEnumerable<string> NamesOf(ISymbol symbol) => symbol switch
