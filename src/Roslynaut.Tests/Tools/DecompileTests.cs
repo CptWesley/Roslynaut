@@ -25,6 +25,20 @@ public class DecompileTests
         cache.Computed.Should().Be(2);
     }
 
+    // By symbol path: a referenced assembly's from its file, the solution's own compiled from current source, which lowered shows too.
+    [Test]
+    public async Task Decompile_BySymbolPath_ReadsTheAssemblyWithItsCode()
+    {
+        var solution = TestSolution.Create("namespace App { class Counter { int Total(int[] values) { var sum = 0; foreach (var value in values) sum += value; return sum; } } }");
+
+        (await DecompileTool.DecompileSymbolAsync(solution, assemblies, new PdbService(), "System.Math.Max(int, int)", false, null, CancellationToken.None))
+            .Should().ContainSingle().Which.Code.Should().Contain("public static int Max(int val1, int val2)");
+        (await DecompileTool.DecompileSymbolAsync(solution, assemblies, new PdbService(), "Counter.Total", true, null, CancellationToken.None))
+            .Should().ContainSingle().Which.Code.Should().Contain("for (").And.NotContain("foreach");
+        await FluentActions.Awaiting(() => DecompileTool.DecompileSymbolAsync(solution, assemblies, new PdbService(), "Counter.Total.sum", false, null, CancellationToken.None))
+            .Should().ThrowAsync<McpException>().WithMessage("'Counter.Total.sum' has no code to decompile: pick a type or a member.");
+    }
+
     [Test]
     public void Decompile_Type_ReturnsItWhole()
     {

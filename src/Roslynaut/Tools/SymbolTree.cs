@@ -157,6 +157,15 @@ internal static partial class SymbolTree
         return closest is [] ? $"No symbol found for '{path}'." : $"No symbol found for '{path}'. Closest paths: {string.Join(", ", closest.Select(close => $"'{close}'"))}.";
     }
 
+    /// <summary>The types, nested ones too, of the assemblies the projects reference, which a path names where the source has nothing.</summary>
+    public static async Task<IEnumerable<INamedTypeSymbol>> ReferencedTypesAsync(Solution solution, CancellationToken cancellationToken)
+    {
+        var compilations = (await Task.WhenAll(solution.Projects.Select(project => project.GetCompilationAsync(cancellationToken)))).OfType<Compilation>().ToList();
+        var own = compilations.Select(compilation => compilation.Assembly).ToHashSet<IAssemblySymbol>(ReferenceEqualityComparer.Instance);
+        return MetadataAssemblies(compilations, own).SelectMany(assembly => IndexOf(assembly).SelectMany(group => group)).OfType<INamedTypeSymbol>()
+            .DistinctBy(DeclarationKey);
+    }
+
     /// <summary>
     /// The assemblies the projects reference, but not the projects themselves: those are declared in source, or copies of what is, as a
     /// project for another framework gives.

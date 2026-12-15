@@ -19,9 +19,23 @@ public class SymbolSearchTests
     [TestCase("Bar", new[] { Bar, Barrier, OtherBar })]
     public async Task WorkspaceSymbols_FindsQualifiedNames(string query, string[] expected)
     {
-        var entries = await WorkspaceSymbolsTool.SearchAsync(TestSolution.Nested, query, CancellationToken.None);
+        var entries = await WorkspaceSymbolsTool.SearchAsync(TestSolution.Nested, query, includeReferenced: false, CancellationToken.None);
 
         entries.Select(TestSolution.PathOf).Should().BeEquivalentTo(expected);
+    }
+
+    // With includeReferenced, the referenced assemblies' types come after the solution's declarations, by substring, humps or qualified name.
+    [Test]
+    public async Task WorkspaceSymbols_WithReferenced_FindsTheirTypesToo()
+    {
+        var solution = TestSolution.Create("namespace App { class StringBox { } }");
+        async Task<List<string>> SearchAsync(string query) =>
+            [.. (await WorkspaceSymbolsTool.SearchAsync(solution, query, includeReferenced: true, CancellationToken.None)).Select(TestSolution.PathOf)];
+
+        (await SearchAsync("StringB")).Should().StartWith("App.StringBox").And.Contain("System.Text.StringBuilder");
+        (await SearchAsync("SB")).Should().Contain("System.Text.StringBuilder");
+        (await SearchAsync("Generic.List")).Should().Contain("System.Collections.Generic.List").And.NotContain(path => !path.StartsWith("System.Collections.Generic."));
+        (await WorkspaceSymbolsTool.SearchAsync(solution, "StringB", includeReferenced: false, CancellationToken.None)).Select(TestSolution.PathOf).Should().Equal("App.StringBox");
     }
 
     // Used by list_symbols, and by find_symbols for its scope.

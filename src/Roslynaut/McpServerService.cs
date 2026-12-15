@@ -51,9 +51,9 @@ public sealed partial class McpServerService(IEnumerable<IMcpTool> tools, JsonSe
 
         - Find: workspace_symbols by name; find_symbols by regex and structure (attribute, base type, modifiers); find_operations by what
           code does (throws, calls, locks, awaits); search_pattern for text, comments too; document_symbols outlines a file, list_symbols a type.
-        - Read: symbol_source gives one declaration, from a referenced assembly's PDB too; definition gives signature, docs and the
-          AssemblyPath for decompile, assembly_il and assembly_asm; decompile with lowered shows closures, state machines and hidden
-          allocations; generated_sources.
+        - Read: symbol_source gives one declaration, from a referenced assembly's PDB too; definition gives signature and docs;
+          decompile, symbol_il and symbol_asm take a package's symbol path too; decompile with lowered shows closures, state machines and
+          hidden allocations; generated_sources.
         - Relations: references, callers, callees, call_paths, implementations, type_hierarchy, throws, di_registrations (which class an
           interface gets), aspnet_endpoints (which code handles a URL), resolve_stack_trace (logged stack trace to source),
           find_tests, affected_tests (the tests to run after a change, with a run_tests Filter).
