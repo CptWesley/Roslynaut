@@ -55,6 +55,7 @@ internal static class SymbolEdits
     {
         if (symbols is not [var symbol])
             throw new McpException($"The symbol path matches {symbols.Count} symbols; pick one by adding a parameter list, or by position.");
+        SymbolTree.RequireSource(symbols);
 
         // Calls pass an argument for a parameter and uses name a type argument for a type parameter, which are no references to them.
         if (symbol is IParameterSymbol)
@@ -166,6 +167,7 @@ internal static class SymbolEdits
     {
         if (symbols is not [var symbol])
             throw new McpException($"The symbol path matches {symbols.Count} symbols; pick one by adding a parameter list, or by position.");
+        SymbolTree.RequireSource(symbols);
 
         // A source generator's part of a partial declaration cannot be edited, so it needs no position to tell the parts apart.
         var references = EditableDeclarations(solution, symbol);

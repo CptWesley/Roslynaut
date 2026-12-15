@@ -179,6 +179,28 @@ public sealed class AssemblyLoader(int capacity = 32) : IDisposable
         return null;
     }
 
+    /// <summary>The assembly that defines a type, past type forwarders, such as from System.Runtime.dll to System.Private.CoreLib.dll.</summary>
+    public string DefinerOf(string path, INamedTypeSymbol type)
+    {
+        while (type.ContainingType is { } outer)
+            type = outer;
+
+        var name = type.ContainingNamespace.IsGlobalNamespace ? type.MetadataName : $"{type.ContainingNamespace.ToDisplayString()}.{type.MetadataName}";
+        for (var hops = 0; hops < 8; hops++)
+        {
+            var module = Read(path).Module;
+            ExportedType? forwarder;
+            lock (module)
+                forwarder = module.ExportedTypes.FirstOrDefault(exported => exported.IsForwarder && exported.FullName == name);
+            if (forwarder is null)
+                return path;
+
+            path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!, $"{forwarder.Scope.Name}.dll");
+        }
+
+        return path;
+    }
+
     /// <summary>
     /// Reference assemblies cannot run. NuGet packages pair ref\ with lib\; framework reference packs have no lib\, runtimes provide those.
     /// </summary>

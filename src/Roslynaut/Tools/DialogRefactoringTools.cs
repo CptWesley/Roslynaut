@@ -147,8 +147,7 @@ internal static class DialogRefactorings
     /// </summary>
     public static async Task<Solution> MoveToNamespaceAsync(Solution solution, ISymbol symbol, string targetNamespace, CancellationToken cancellationToken)
     {
-        var location = symbol.Locations.FirstOrDefault(location => location.IsInSource)
-            ?? throw new McpException($"{symbol.ToDisplayString()} is not declared in source.");
+        var location = symbol.Locations.FirstOrDefault(location => location.IsInSource) ?? throw SymbolTree.NotInSource(symbol);
         var id = solution.GetDocumentId(location.SourceTree) ?? throw new McpException($"{symbol.ToDisplayString()} is not in the loaded solution.");
 
         // Roslyn moves a type out of a namespace declaration that has other members into a namespace block beside it, which next to a
@@ -274,8 +273,7 @@ internal static class DialogRefactorings
     private static async Task<(Document Document, CodeActionWithOptions Action)> ActionAsync(
         Solution solution, ISymbol symbol, string provider, string action, CancellationToken cancellationToken)
     {
-        var location = symbol.Locations.FirstOrDefault(location => location.IsInSource)
-            ?? throw new McpException($"{symbol.ToDisplayString()} is not declared in source.");
+        var location = symbol.Locations.FirstOrDefault(location => location.IsInSource) ?? throw SymbolTree.NotInSource(symbol);
         var document = solution.GetDocument(location.SourceTree) ?? throw new McpException($"{symbol.ToDisplayString()} is not in the loaded solution.");
 
         var refactoring = (CodeRefactoringProvider)Activator.CreateInstance(TypeOf(provider), nonPublic: true)!;

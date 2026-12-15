@@ -86,8 +86,8 @@ public sealed class RenameSymbolTool(WorkspaceService workspace) : IMcpTool
         var isOverloadSet = overloads && symbols.All(symbol => symbol is IMethodSymbol && symbol.Name == symbols[0].Name);
         if (symbols.Count != 1 && !isOverloadSet)
             throw new McpException($"The symbol path matches {symbols.Count} symbols; pick one by adding a parameter list, or by position.");
-        if (!symbols[0].Locations.Any(location => location.IsInSource))
-            throw new McpException($"{symbols[0].ToDisplayString()} is not declared in source, so it cannot be renamed.");
+        if (!SymbolTree.IsInSource(symbols[0]))
+            throw SymbolTree.NotInSource(symbols[0]);
         // Roslyn's rename throws on these: their names are their operator tokens or types.
         if (symbols[0] is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator or MethodKind.Conversion })
             throw new McpException($"{symbols[0].ToDisplayString()} is an operator, which has no name to rename.");

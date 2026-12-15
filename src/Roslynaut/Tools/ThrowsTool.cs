@@ -14,9 +14,9 @@ public sealed class ThrowsTool(WorkspaceService workspace) : IMcpTool
     [McpServerTool(Name = "throws", ReadOnly = true)]
     [Description("Finds the exceptions that can leave a member: those it throws itself, those that members it calls throw (followed into source "
         + "up to depth calls deep), and those that methods of referenced assemblies document with <exception>; each with where in the member "
-        + "it comes from and the chain of calls to the throw. Exceptions a catch on the way handles are left out. For error handling and tests, "
-        + "and what an API throws. It does not see exceptions the runtime raises, such as NullReferenceException, nor follow calls through "
-        + "interfaces or virtual members to their implementations.")]
+        + "it comes from and the chain of calls to the throw. For a member of a referenced assembly, those it documents. Exceptions a catch "
+        + "on the way handles are left out. For error handling and tests, and what an API throws. It does not see exceptions the runtime "
+        + "raises, such as NullReferenceException, nor follow calls through interfaces or virtual members to their implementations.")]
     private async Task<IReadOnlyList<ThrownException>> FindThrowsAsync(
         [Description(ToolDefaults.ProjectPath)] string projectPath,
         [Description(ToolDefaults.Target)] string? symbol = null,
@@ -32,13 +32,31 @@ public sealed class ThrowsTool(WorkspaceService workspace) : IMcpTool
 
     internal static async Task<IReadOnlyList<ThrownException>> FindAsync(Solution solution, ISymbol member, int depth, CancellationToken cancellationToken)
     {
-        var escaping = await EscapingAsync(solution, member, depth, new HashSet<ISymbol>(SymbolEqualityComparer.Default), cancellationToken);
+        var escaping = SymbolTree.IsInSource(member)
+            ? await EscapingAsync(solution, member, depth, new HashSet<ISymbol>(SymbolEqualityComparer.Default), cancellationToken)
+            : await DocumentedAsync(solution, member, cancellationToken);
         return [.. escaping
-            .Select(thrown => new ThrownException(thrown.Type.ToDisplayString(), SourceLocation.From(thrown.Site), thrown.Chain, thrown.Documented))
-            .DistinctBy(thrown => (thrown.Type, thrown.Site.Line, thrown.Site.Column, string.Join('>', thrown.Chain)))];
+            .Select(thrown => new ThrownException(thrown.Type.ToDisplayString(), thrown.Site is null ? null : SourceLocation.From(thrown.Site), thrown.Chain, thrown.Documented))
+            .DistinctBy(thrown => (thrown.Type, thrown.Site?.Line, thrown.Site?.Column, string.Join('>', thrown.Chain)))];
     }
 
-    private sealed record Escape(ITypeSymbol Type, Location Site, IReadOnlyList<string> Chain, bool Documented);
+    /// <summary>
+    /// What a member of a referenced assembly documents that it throws, as for the calls to one: its code is not in the solution to follow.
+    /// Resolved in a project that references the assembly.
+    /// </summary>
+    private static async Task<List<Escape>> DocumentedAsync(Solution solution, ISymbol member, CancellationToken cancellationToken)
+    {
+        foreach (var project in solution.Projects)
+        {
+            if (await project.GetCompilationAsync(cancellationToken) is { } compilation && member.ContainingAssembly is { } assembly
+                && compilation.GetMetadataReference(assembly) is not null)
+                return [.. Documented(member, compilation).Select(type => new Escape(type, null, [], true))];
+        }
+
+        return [];
+    }
+
+    private sealed record Escape(ITypeSymbol Type, Location? Site, IReadOnlyList<string> Chain, bool Documented);
 
     /// <summary>The exceptions that leave a member: its throws and its callees', less those its catches handle.</summary>
     private static async Task<List<Escape>> EscapingAsync(Solution solution, ISymbol member, int depth, HashSet<ISymbol> visiting, CancellationToken cancellationToken)
@@ -149,8 +167,11 @@ public sealed class ThrowsTool(WorkspaceService workspace) : IMcpTool
         return false;
     }
 
-    /// <param name="Site">Where in the member the exception comes from: the throw, or the call that leads to it.</param>
+    /// <param name="Site">
+    /// Where in the member the exception comes from: the throw, or the call that leads to it. None for what a member of a referenced
+    /// assembly documents of its own.
+    /// </param>
     /// <param name="Chain">The members called on the way to where it is thrown, outermost first; empty for a throw in the member itself.</param>
     /// <param name="Documented">Whether a method of a referenced assembly documents it, rather than code that throws it.</param>
-    public sealed record ThrownException(string Type, SourceLocation Site, IReadOnlyList<string> Chain, bool Documented);
+    public sealed record ThrownException(string Type, SourceLocation? Site, IReadOnlyList<string> Chain, bool Documented);
 }
