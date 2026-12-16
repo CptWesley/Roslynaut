@@ -18,66 +18,50 @@ namespace Roslynaut.Tools;
 public sealed record DecompiledMember(string Member, string Code);
 
 public sealed class DecompileTool(
-    WorkspaceService workspace, AssemblyLoader assemblies, NuGetService nuget, PdbService pdbs, ResultCache cache, ICache persistent) : IMcpTool
+    WorkspaceService workspace, AssemblyLoader assemblies, AssemblyFinder finder, PdbService pdbs, ResultCache cache, ICache persistent) : IMcpTool
 {
     public Delegate Handler => DecompileAsync;
 
     [McpServerTool(Name = "decompile", ReadOnly = true)]
-    [Description("Decompiles types or members of any .NET assembly to C# with ILSpy's decompiler, such as a dependency without source: by "
-        + "assemblyPath and name, by projectPath and the symbol path of a referenced assembly's or the solution's symbol, or by projectPath, "
-        + "package and name in any version of a NuGet package, referenced or not (package_diff compares two). A type comes out whole, with its "
-        + "nested types. "
+    [Description("Decompiles types or members of any .NET assembly to C# with ILSpy's decompiler, such as a build output or a NuGet "
+        + "package in any version (assembly_diff compares two): by assembly and name, or by projectPath and the symbol path of a referenced "
+        + "assembly's or the solution's symbol. A type comes out whole, with its nested types. "
         + "This shows what the assembly really contains: code from source generators, members the compiler synthesizes and code IL weavers add. "
         + "Local variables keep their names if a PDB is at hand. For the original source with comments, use assembly_sources or symbol_source. "
         + "With lowered, it shows the C# the compiler lowered the code to instead: lambdas as closure classes, async and iterator methods as "
         + "state machines (with their generated types), foreach, using, lock and string interpolation spelled out: where hidden allocations, "
         + "boxing and captures come from. Paged.")]
     private async Task<PagedResult<DecompiledMember>> DecompileAsync(
-        [Description("Path to the .dll or .exe; or leave this out and give projectPath with symbol or package.")] string? assemblyPath = null,
-        [Description("With assemblyPath or package: the type or member name, optionally partially qualified, e.g. 'System.Linq.Enumerable', 'Dictionary.TryGetValue' "
+        [Description(AssemblyFinder.AssemblyOrSymbol)] string? assembly = null,
+        [Description("With assembly: the type or member name, optionally partially qualified, e.g. 'System.Linq.Enumerable', 'Dictionary.TryGetValue' "
             + "or 'Outer.Nested'; or a documentation ID such as 'M:Ns.Type.Method(System.Int32)'. A method name returns all its overloads. "
             + "A generic arity, as in 'List`1' or 'List<T>', must match; without one, any arity does.")] string? name = null,
-        [Description("With symbol or package, instead of assemblyPath: the .sln, .slnx or .csproj whose code and references the symbol path "
-            + "searches, or whose package sources and target frameworks the package is for.")] string? projectPath = null,
-        [Description("Instead of assemblyPath and name: the type or member by symbol path, such as 'JsonConvert.SerializeObject' or 'List<T>.Add', "
+        [Description(AssemblyFinder.ProjectOrSymbol)] string? projectPath = null,
+        [Description("Instead of assembly and name: the type or member by symbol path, such as 'JsonConvert.SerializeObject' or 'List<T>.Add', "
             + "of an assembly the project references, read from its file, or of the solution, compiled from current source.")] string? symbol = null,
         [Description("Show the lowered code, as the compiler emits it, with the compiler-generated types of a method's lambdas and state machines; "
-            + "by assemblyPath, build the project first to see its current source this way.")] bool lowered = false,
-        [Description("Instead of assemblyPath or symbol: the NuGet package to take name from, as 'Id@Version', or just 'Id' for the latest stable "
-            + "version, e.g. 'Newtonsoft.Json@13.0.3'. Downloads it, and what it depends on, into the global packages folder.")] string? package = null,
-        [Description(NuGetService.TargetFramework)] string? targetFramework = null,
+            + "by the path of a build output, build the project first to see its current source this way.")] bool lowered = false,
+        [Description(AssemblyFinder.TargetFramework)] string? targetFramework = null,
         [Description(ToolDefaults.Page)] int page = 0,
         [Description(ToolDefaults.PageSize)] int pageSize = IlDisassembler.DefaultPageSize,
         CancellationToken cancellationToken = default)
     {
-        if (package is not null)
-        {
-            if (projectPath is null || name is null || assemblyPath is not null || symbol is not null)
-                throw new McpException("Pass projectPath and name with package, and no assemblyPath or symbol.");
-
-            var (id, version) = NuGetService.Parse(package);
-            var code = await nuget.CodeOfAsync(projectPath, id, version, await nuget.TargetFrameworksAsync(projectPath, targetFramework), cancellationToken);
-            var found = AssembliesWith(assemblies, code, name);
-            if (found.Count == 0)
-                throw NotFound(name, code);
-            return await cache.GetPageAsync<DecompiledMember>(found[0].Module, $"decompile|{code.Package}|{code.Target}|{name}|{lowered}", page, pageSize,
-                async () => DecompilePackage(found, name, await nuget.DependencyAssembliesAsync(projectPath, code, cancellationToken),
-                    await PdbsOfAsync(pdbs, found, cancellationToken), lowered, persistent));
-        }
-
         if (symbol is not null)
         {
+            if (assembly is not null)
+                throw new McpException("Pass assembly or symbol, not both: a symbol is read from the version the project references.");
+
             var solution = (await workspace.GetAsync(projectPath ?? throw new McpException("Pass projectPath with symbol."))).Solution;
             return await cache.GetPageAsync(solution, $"decompile|{symbol}|{lowered}", page, pageSize,
                 () => DecompileSymbolAsync(solution, assemblies, pdbs, symbol, lowered, persistent, cancellationToken));
         }
 
-        if (assemblyPath is null || name is null)
-            throw new McpException("Pass assemblyPath and name, projectPath and symbol, or projectPath, package and name.");
+        if (assembly is null || name is null)
+            throw new McpException("Pass assembly and name, or projectPath and symbol.");
 
-        var assembly = assemblies.Read(assemblyPath);
-        return await cache.GetPageAsync(assembly, $"decompile|{name}|{lowered}", page, pageSize,
-            () => Task.Run<IEnumerable<DecompiledMember>>(() => Decompile(assembly, [name], pdbs.FindPdb(assembly.Path.Value), lowered, persistent)));
+        var (source, found) = await finder.FindAsync(assembly, name, projectPath, targetFramework, dependencies: true, cancellationToken);
+        return await cache.GetPageAsync<DecompiledMember>(found[0].Module, $"decompile|{source.Name}|{source.Package?.Target}|{name}|{lowered}", page, pageSize,
+            async () => await DecompileAllAsync(found, name, await PdbsOfAsync(pdbs, source, found, cancellationToken), lowered, persistent, cancellationToken));
     }
 
     /// <summary>
@@ -94,28 +78,17 @@ public sealed class DecompileTool(
         return members.Count > 0 ? members : throw new McpException($"'{path}' has no code to decompile: pick a type or a member.");
     }
 
-    /// <summary>The assemblies of a package that have a type or member of that name; none if it is not in the package.</summary>
-    internal static List<LoadedAssembly> AssembliesWith(AssemblyLoader assemblies, NuGetService.PackageCode code, string name) =>
-        [.. code.Paths.Select(assemblies.Read).Where(assembly =>
-        {
-            lock (assembly.Module)
-                return IlDisassembler.MatchingMembers(assembly.Module, [name]).Count > 0;
-        })];
-
-    internal static McpException NotFound(string name, NuGetService.PackageCode code) => new(
-        $"No type or member matches {name} in {code.Package.Id} {code.Package.Version} ({code.Framework.GetShortFolderName()}: {string.Join(", ", code.Paths.Select(Path.GetFileName))})."
-        + NuGetService.DependencyHint(code.Dependencies));
-
     /// <summary>
-    /// The PDB of each assembly, for the names of its local variables; downloaded if need be, as packages seldom hold theirs. Null where there
-    /// is none, or no symbol server answers.
+    /// The PDB of each assembly, for the names of its local variables. A package's is downloaded if need be, as packages seldom hold theirs.
+    /// Null where there is none, or no symbol server answers.
     /// </summary>
-    internal static async Task<IReadOnlyList<Pdb?>> PdbsOfAsync(PdbService pdbs, IReadOnlyList<LoadedAssembly> found, CancellationToken cancellationToken) =>
+    internal static async Task<IReadOnlyList<Pdb?>> PdbsOfAsync(
+        PdbService pdbs, AssemblySource source, IReadOnlyList<LoadedAssembly> found, CancellationToken cancellationToken) =>
         await Task.WhenAll(found.Select(async assembly =>
         {
             try
             {
-                return await pdbs.FindPdbAsync(assembly.Path.Value, download: true, cancellationToken);
+                return await pdbs.FindPdbAsync(assembly.Path.Value, download: source.Package is not null, cancellationToken);
             }
             catch (McpException)
             {
@@ -123,12 +96,10 @@ public sealed class DecompileTool(
             }
         }));
 
-    /// <param name="found">The package's assemblies with the name (<see cref="AssembliesWith"/>).</param>
-    /// <param name="dependencies">The assemblies of the packages it depends on, whose types its code uses.</param>
     /// <param name="symbols">The PDB of each of the assemblies, if any.</param>
-    internal static List<DecompiledMember> DecompilePackage(
-        IReadOnlyList<LoadedAssembly> found, string name, IReadOnlyDictionary<string, string> dependencies, IReadOnlyList<Pdb?> symbols, bool lowered, ICache? cache) =>
-        [.. found.Zip(symbols).SelectMany(assembly => Decompile(assembly.First with { Dependencies = new(dependencies) }, [name], assembly.Second, lowered, cache))];
+    internal static Task<List<DecompiledMember>> DecompileAllAsync(
+        IReadOnlyList<LoadedAssembly> found, string name, IReadOnlyList<Pdb?> symbols, bool lowered, ICache? cache, CancellationToken cancellationToken) =>
+        Task.Run<List<DecompiledMember>>(() => [.. found.Zip(symbols).SelectMany(file => Decompile(file.First, [name], file.Second, lowered, cache))], cancellationToken);
 
     /// <param name="lowered">Decompiles without rebuilding what the compiler lowered, and adds the generated types a method's code lives in.</param>
     /// <param name="cache">

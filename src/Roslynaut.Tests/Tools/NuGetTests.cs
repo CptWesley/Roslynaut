@@ -105,6 +105,8 @@ public class NuGetTests
     [OneTimeTearDown]
     public void DeleteFeed() => directory.Delete(recursive: true);
 
+    private string In(params string[] path) => Path.Combine([directory.FullName, .. path]);
+
     private string Write(string relativePath, string text)
     {
         var path = Path.Combine(directory.FullName, relativePath);
@@ -155,17 +157,50 @@ public class NuGetTests
     public async Task Decompile_OfAVersionThatIsNotReferenced_KnowsTheTypesOfItsDependencies()
     {
         using var assemblies = new AssemblyLoader();
-        var code = await nuget.CodeOfAsync(app, Id, "2.0.0", [NuGetFramework.Parse("net48"), Net10], CancellationToken.None);
-        var found = DecompileTool.AssembliesWith(assemblies, code, "Greeter.Describe");
-        var dependencies = await nuget.DependencyAssembliesAsync(app, code, CancellationToken.None);
+        var finder = new AssemblyFinder(assemblies, nuget);
 
-        (code.Target, code.Framework).Should().Be((Net10, Net10));
-        dependencies.Keys.Should().Equal(BaseId);
-        DecompileTool.DecompilePackage(found, "Greeter.Describe", dependencies, [null], lowered: false, cache: null).Should().ContainSingle()
+        // Without a target framework, the app's.
+        var (source, found) = await finder.FindAsync($"{Id}@2.0.0", "Greeter.Describe", app, null, dependencies: true, CancellationToken.None);
+
+        (source.Name, source.Package!.Target, source.Package.Framework).Should().Be(($"{Id}@2.0.0", Net10, Net10));
+        found.Should().ContainSingle().Which.Dependencies.Value.Keys.Should().Equal(BaseId);
+        (await DecompileTool.DecompileAllAsync(found, "Greeter.Describe", [null], lowered: false, cache: null, CancellationToken.None)).Should().ContainSingle()
             .Which.Code.Should().Contain("value is Name name").And.Contain("name.Text.Trim()");
-        DecompileTool.AssembliesWith(assemblies, code, "Greeter.Old").Should().BeEmpty();
-        DecompileTool.NotFound("Greeter.Old", code).Message.Should().Be(
-            $"No type or member matches Greeter.Old in {Id} 2.0.0 (net10.0: {Id}.dll). It depends on {BaseId} (>= 0.9.0), which may have it.");
+        await finder.Awaiting(it => it.FindAsync(Id, "Greeter.Old", app, "net10.0", dependencies: false, CancellationToken.None))
+            .Should().ThrowAsync<ModelContextProtocol.McpException>().WithMessage(
+                $"No type or member matches Greeter.Old in {Id}@2.0.0 (net10.0: {Id}.dll). It depends on {BaseId} (>= 0.9.0), which may have it.");
+        await finder.Awaiting(it => it.OpenAsync($"{Id}@2.0.0", null, targetFramework: null, CancellationToken.None))
+            .Should().ThrowAsync<ModelContextProtocol.McpException>().WithMessage($"{Id}@2.0.0 is not the path of a .dll or .exe*pass projectPath with it*");
+    }
+
+    // A mistyped path must not be looked up on the package sources, nor a package taken for a file.
+    [TestCase(@"C:\repo\bin\Lib.dll", true)]
+    [TestCase("/repo/@scope/Lib.dll", true)]
+    [TestCase("bin/Lib", true)]
+    [TestCase("Lib.dll", true)]
+    [TestCase("App.EXE", true)]
+    [TestCase("Newtonsoft.Json", false)]
+    [TestCase("Newtonsoft.Json@13.0.3", false)]
+    [TestCase("Some.Exe@1.0.0-beta.1", false)]
+    public void IsPath_TellsFilesFromPackages(string assembly, bool path) => AssemblyFinder.IsPath(assembly).Should().Be(path);
+
+    [Test]
+    public async Task ApiDiffBaseline_OfAPackage_IsTheAssemblyOfTheProjectsName()
+    {
+        using var assemblies = new AssemblyLoader();
+        var finder = new AssemblyFinder(assemblies, nuget);
+        var lib = In("lib", $"{Id}.csproj");
+        var loaded = await workspace.GetAsync(lib);
+        var target = PublicApi.ProjectOf(loaded.Solution, lib, null);
+
+        var baseline = await ApiDiffTool.BaselineAsync(finder, loaded, target, $"{Id}@1.0.0", CancellationToken.None);
+
+        baseline.Should().Be(In("packages", Id.ToLowerInvariant(), "1.0.0", "lib", "net10.0", $"{Id}.dll"));
+        // The source was last written as version 2.
+        var diff = ApiDiffTool.Diff(
+            PublicApi.Of(await PublicApi.AssemblyOfAsync(target, baseline, CancellationToken.None)), PublicApi.Of(await PublicApi.AssemblyOfAsync(target, CancellationToken.None)));
+        diff.Removed.Should().Contain(line => line.Contains("Greeter.Old()"));
+        diff.Added.Should().Contain(line => line.Contains("Greeter.Hi()"));
     }
 
     [Test]
@@ -185,10 +220,10 @@ public class NuGetTests
     {
         using var assemblies = new AssemblyLoader();
 
-        // Without to, the latest.
-        var diff = await PackageDiffTool.DiffAsync(nuget, assemblies, new PdbService(), app, Id, from, null, name, [Net10], null, CancellationToken.None);
+        // Without a version, the latest.
+        var diff = await AssemblyDiffTool.DiffAsync(new AssemblyFinder(assemblies, nuget), new PdbService(), $"{Id}@{from}", Id, name, app, null, null, CancellationToken.None);
 
-        (diff.From.Version, diff.To.Version, diff.To.Framework).Should().Be((from, "2.0.0", "net10.0"));
+        (diff.From.Assembly, diff.To.Assembly, diff.To.Framework).Should().Be(($"{Id}@{from}", $"{Id}@2.0.0", "net10.0"));
         diff.To.Dependencies.Should().Equal($"{BaseId} (>= 0.9.0)");
         var member = diff.Members.Should().ContainSingle().Subject;
         member.Change.Should().Be(change);
@@ -205,7 +240,8 @@ public class NuGetTests
     {
         using var assemblies = new AssemblyLoader();
 
-        await FluentActions.Awaiting(() => PackageDiffTool.DiffAsync(nuget, assemblies, new PdbService(), app, Id, "1.0.0", "2.0.0", "Greeter.Nope", [Net10], null, CancellationToken.None))
+        await FluentActions.Awaiting(() => AssemblyDiffTool.DiffAsync(
+                new AssemblyFinder(assemblies, nuget), new PdbService(), $"{Id}@1.0.0", $"{Id}@2.0.0", "Greeter.Nope", app, null, null, CancellationToken.None))
             .Should().ThrowAsync<ModelContextProtocol.McpException>().WithMessage("No type or member matches Greeter.Nope in *");
     }
 
@@ -215,8 +251,8 @@ public class NuGetTests
     {
         static DecompiledMember Member(string parameters) => new($"System.Void N.T::M({parameters})", "");
 
-        PackageDiffTool.Pair([Member("A"), Member("B")], [Member("A"), Member("C")]).Should().Equal((Member("A"), Member("A")), (Member("B"), Member("C")));
-        PackageDiffTool.Pair([Member("A"), Member("B")], [Member("C")]).Should().Equal((null, Member("C")), (Member("A"), null), (Member("B"), null));
+        AssemblyDiffTool.Pair([Member("A"), Member("B")], [Member("A"), Member("C")]).Should().Equal((Member("A"), Member("A")), (Member("B"), Member("C")));
+        AssemblyDiffTool.Pair([Member("A"), Member("B")], [Member("C")]).Should().Equal((null, Member("C")), (Member("A"), null), (Member("B"), null));
     }
 
     [Test]

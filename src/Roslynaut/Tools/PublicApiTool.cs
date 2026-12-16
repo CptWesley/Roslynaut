@@ -163,24 +163,40 @@ public sealed class PublicApiTool(WorkspaceService workspace, ResultCache cache)
     }
 }
 
-public sealed class ApiDiffTool(WorkspaceService workspace) : IMcpTool
+public sealed class ApiDiffTool(WorkspaceService workspace, AssemblyFinder finder) : IMcpTool
 {
     public Delegate Handler => DiffAsync;
 
     [McpServerTool(Name = "api_diff", ReadOnly = true)]
-    [Description("Compares the public API of a project's current source with an earlier build of it, such as the last released version from "
-        + "package_assembly or a build output: the lines of public_api that were removed or changed, which can break callers, and those that were "
+    [Description("Compares the public API of a project's current source with an earlier build of it, such as the last released version of its "
+        + "NuGet package or a build output: the lines of public_api that were removed or changed, which can break callers, and those that were "
         + "added. A changed signature shows as one removed and one added line.")]
     private async Task<ApiDiff> DiffAsync(
         [Description(ToolDefaults.ProjectPath)] string projectPath,
-        [Description("The path of the earlier assembly (.dll) to compare with.")] string baseline,
+        [Description("The earlier build to compare with: the path of a .dll; or a NuGet package as 'Id@Version', or 'Id' for its latest stable version.")]
+        string baseline,
         [Description(ApiDefaults.Project)] string? project = null,
         CancellationToken cancellationToken = default)
     {
-        var target = PublicApi.ProjectOf((await workspace.GetAsync(projectPath)).Solution, projectPath, project);
+        var loaded = await workspace.GetAsync(projectPath);
+        var target = PublicApi.ProjectOf(loaded.Solution, projectPath, project);
         return Diff(
-            PublicApi.Of(await PublicApi.AssemblyOfAsync(target, baseline, cancellationToken)),
+            PublicApi.Of(await PublicApi.AssemblyOfAsync(target, await BaselineAsync(finder, loaded, target, baseline, cancellationToken), cancellationToken)),
             PublicApi.Of(await PublicApi.AssemblyOfAsync(target, cancellationToken)));
+    }
+
+    /// <summary>The file to compare a project with: the one given, or the package's assembly for the project's target framework, the one named as the project's.</summary>
+    internal static async Task<string> BaselineAsync(AssemblyFinder finder, LoadedWorkspace loaded, Project target, string baseline, CancellationToken cancellationToken)
+    {
+        if (AssemblyFinder.IsPath(baseline))
+            return baseline;
+
+        var framework = loaded.Results.Where(result => result.ProjectFilePath.Equals(target.FilePath, StringComparison.OrdinalIgnoreCase)).Select(NuGetService.TargetFrameworkOf).FirstOrDefault()
+            ?? throw new McpException($"The target framework of {target.Name} is unknown: pass the path of an assembly.");
+        var source = await finder.OpenAsync(baseline, target.FilePath!, [framework], cancellationToken);
+        var paths = source.Package!.Paths;
+        return paths.FirstOrDefault(path => string.Equals(Path.GetFileNameWithoutExtension(path), target.AssemblyName, StringComparison.OrdinalIgnoreCase))
+            ?? (paths is [var only] ? only : throw new McpException($"{source.Name} has no {target.AssemblyName}.dll: pass the path of one of {string.Join(", ", paths)}."));
     }
 
     internal static ApiDiff Diff(IEnumerable<string> before, IEnumerable<string> after)

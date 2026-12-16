@@ -1,22 +1,25 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization;
-using ModelContextProtocol;
 using ModelContextProtocol.Server;
-using NuGet.Frameworks;
 using Roslynaut.Caching;
 
 namespace Roslynaut.Tools;
 
-/// <param name="From">The earlier version.</param>
-/// <param name="To">The later version.</param>
-/// <param name="Members">What the name matches in either version: one entry for a type, and one per overload of a method.</param>
-public sealed record PackageDiff(string Id, PackageDiffSide From, PackageDiffSide To, IReadOnlyList<MemberDiff> Members);
+/// <param name="From">The earlier build.</param>
+/// <param name="To">The later build.</param>
+/// <param name="Members">What the name matches in either: one entry for a type, and one per overload of a method.</param>
+public sealed record AssemblyDiff(DiffedAssembly From, DiffedAssembly To, IReadOnlyList<MemberDiff> Members);
 
-/// <param name="Framework">The package's framework whose assemblies were compared: the nearest to the target framework.</param>
-/// <param name="Dependencies">The packages this version depends on there, as "Id (>= 1.0.0)".</param>
-public sealed record PackageDiffSide(string Version, string Framework, IReadOnlyList<string> Dependencies);
+/// <param name="Assembly">The path of the file, or the package as 'Id@Version'.</param>
+/// <param name="Framework">The package's framework whose assemblies were compared, the nearest to the target framework; null for a file.</param>
+/// <param name="Dependencies">The packages this version of the package depends on there, as "Id (>= 1.0.0)"; none for a file.</param>
+public sealed record DiffedAssembly(string Assembly, string? Framework, IReadOnlyList<string> Dependencies)
+{
+    internal static DiffedAssembly Of(AssemblySource source) => new(
+        source.Name, source.Package?.Framework.GetShortFolderName(), [.. (source.Package?.Dependencies ?? []).Select(NuGetService.Describe)]);
+}
 
-/// <param name="Member">Cecil's full name of the type or member; in the later version, if its signature changed.</param>
+/// <param name="Member">Cecil's full name of the type or member; in the later build, if its signature changed.</param>
 /// <param name="Diff">The unified diff of the decompiled C# if it changed; the code itself if it was added or removed; null if it is the same.</param>
 public sealed record MemberDiff(string Member, MemberChange Change, string? Diff);
 
@@ -29,45 +32,46 @@ public enum MemberChange
     Removed,
 }
 
-public sealed class PackageDiffTool(NuGetService nuget, AssemblyLoader assemblies, PdbService pdbs, ICache persistent) : IMcpTool
+public sealed class AssemblyDiffTool(AssemblyFinder finder, PdbService pdbs, ICache persistent) : IMcpTool
 {
-    public Delegate Handler => DiffPackageAsync;
+    public Delegate Handler => DiffAssembliesAsync;
 
-    [McpServerTool(Name = "package_diff", ReadOnly = true)]
-    [Description("Shows how a type or member differs between two versions of a NuGet package, which the project need not reference: the unified "
-        + "diff of its decompiled code per overload, or that it is the same, added or removed; and what each version depends on. Tells why behaviour "
-        + "changed with an upgrade. A member's diff leaves out the methods it calls: pass the type to see all of its code. Downloads both versions, and "
-        + "what they depend on, into the global packages folder. package_upgrade_check tells what an upgrade breaks at compile time.")]
-    private async Task<PackageDiff> DiffPackageAsync(
-        [Description(ToolDefaults.ProjectPath)] string projectPath,
-        [Description(NuGetService.PackageId)] string id,
-        [Description("The earlier version, e.g. '12.0.1'.")] string from,
+    [McpServerTool(Name = "assembly_diff", ReadOnly = true)]
+    [Description("Shows how a type or member differs between two builds of an assembly, such as two versions of a NuGet package, referenced or not, or "
+        + "a release and a local build: the unified diff of its decompiled code per overload, or that it is the same, added or removed; and what each "
+        + "version of a package depends on. Tells why behaviour changed with an upgrade. A member's diff leaves out the methods it calls: pass the type "
+        + "to see all of its code. Compare builds of the same configuration, as Debug code differs from Release. package_upgrade_check tells what an "
+        + "upgrade breaks at compile time, and api_diff what current source changed in a public API.")]
+    private async Task<AssemblyDiff> DiffAssembliesAsync(
+        [Description("The earlier build: the path of a .dll or .exe; or a NuGet package as 'Id@Version', e.g. 'Newtonsoft.Json@12.0.1'.")] string from,
+        [Description("The later build, as from; a package's 'Id' alone is its latest stable version.")] string to,
         [Description("The type or member, named as for decompile, e.g. 'JsonConvert.SerializeObject'; a method name compares all its overloads.")] string name,
-        [Description("The later version, e.g. '13.0.3'; the latest stable one by default.")] string? to = null,
-        [Description(NuGetService.TargetFramework)] string? targetFramework = null,
+        [Description(AssemblyFinder.Project)] string? projectPath = null,
+        [Description(AssemblyFinder.TargetFramework)] string? targetFramework = null,
         CancellationToken cancellationToken = default) =>
-        await DiffAsync(nuget, assemblies, pdbs, projectPath, id, from, to, name, await nuget.TargetFrameworksAsync(projectPath, targetFramework), persistent, cancellationToken);
+        await DiffAsync(finder, pdbs, from, to, name, projectPath, targetFramework, persistent, cancellationToken);
 
-    internal static async Task<PackageDiff> DiffAsync(
-        NuGetService nuget, AssemblyLoader assemblies, PdbService pdbs, string projectPath, string id, string from, string? to, string name,
-        IReadOnlyList<NuGetFramework> frameworks, ICache? cache, CancellationToken cancellationToken)
+    internal static async Task<AssemblyDiff> DiffAsync(
+        AssemblyFinder finder, PdbService pdbs, string from, string to, string name, string? projectPath, string? targetFramework, ICache? cache,
+        CancellationToken cancellationToken)
     {
-        var before = await nuget.CodeOfAsync(projectPath, id, from, frameworks, cancellationToken);
-        var after = await nuget.CodeOfAsync(projectPath, id, to, frameworks, cancellationToken);
-        var (old, current) = (DecompileTool.AssembliesWith(assemblies, before, name), DecompileTool.AssembliesWith(assemblies, after, name));
+        var before = await finder.OpenAsync(from, projectPath, targetFramework, cancellationToken);
+        var after = await finder.OpenAsync(to, projectPath, targetFramework, cancellationToken);
+        var (old, current) = (before.With(name), after.With(name));
         if (old.Count == 0 && current.Count == 0)
-            throw DecompileTool.NotFound(name, after);
+            throw after.NotFound(name);
 
-        // With the PDB of one version only, every local variable would have another name in the other.
-        var (oldPdbs, currentPdbs) = (await DecompileTool.PdbsOfAsync(pdbs, old, cancellationToken), await DecompileTool.PdbsOfAsync(pdbs, current, cancellationToken));
+        // With the PDB of one build only, every local variable would have another name in the other.
+        var (oldPdbs, currentPdbs) = (await DecompileTool.PdbsOfAsync(pdbs, before, old, cancellationToken), await DecompileTool.PdbsOfAsync(pdbs, after, current, cancellationToken));
         if (oldPdbs.Concat(currentPdbs).Contains(null))
             (oldPdbs, currentPdbs) = ([.. oldPdbs.Select(_ => (Pdb?)null)], [.. currentPdbs.Select(_ => (Pdb?)null)]);
 
-        var removed = DecompileTool.DecompilePackage(old, name, await nuget.DependencyAssembliesAsync(projectPath, before, cancellationToken), oldPdbs, lowered: false, cache);
-        var added = DecompileTool.DecompilePackage(current, name, await nuget.DependencyAssembliesAsync(projectPath, after, cancellationToken), currentPdbs, lowered: false, cache);
-
+        old = await finder.WithDependenciesAsync(before, old, projectPath, cancellationToken);
+        current = await finder.WithDependenciesAsync(after, current, projectPath, cancellationToken);
         var members = new List<MemberDiff>();
-        foreach (var (first, second) in Pair(removed, added))
+        foreach (var (first, second) in Pair(
+            await DecompileTool.DecompileAllAsync(old, name, oldPdbs, lowered: false, cache, cancellationToken),
+            await DecompileTool.DecompileAllAsync(current, name, currentPdbs, lowered: false, cache, cancellationToken)))
         {
             members.Add((first, second) switch
             {
@@ -78,11 +82,11 @@ public sealed class PackageDiffTool(NuGetService nuget, AssemblyLoader assemblie
             });
         }
 
-        return new(before.Package.Id, SideOf(before), SideOf(after), members);
+        return new(DiffedAssembly.Of(before), DiffedAssembly.Of(after), members);
     }
 
     /// <summary>
-    /// The members of two versions that are the same one: by full name, and else by name alone where each version has one left over, as when a
+    /// The members of two builds that are the same one: by full name, and else by name alone where each build has one left over, as when a
     /// parameter was added. A member without a counterpart is paired with null.
     /// </summary>
     internal static IEnumerable<(DecompiledMember? Before, DecompiledMember? After)> Pair(IReadOnlyList<DecompiledMember> before, IReadOnlyList<DecompiledMember> after)
@@ -119,9 +123,6 @@ public sealed class PackageDiffTool(NuGetService nuget, AssemblyLoader assemblie
         var end = member.Member.IndexOf('(', separator);
         return end < 0 ? member.Member[start..] : member.Member[start..end];
     }
-
-    private static PackageDiffSide SideOf(NuGetService.PackageCode code) => new(
-        code.Package.Version.ToNormalizedString(), code.Framework.GetShortFolderName(), [.. code.Dependencies.Select(NuGetService.Describe)]);
 
     /// <summary>The hunks of the unified diff of two texts.</summary>
     private static async Task<string> DiffTextAsync(string before, string after, CancellationToken cancellationToken)

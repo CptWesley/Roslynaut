@@ -73,7 +73,7 @@ public class ToolPackageTests
         var evaluation = await server.CallAsync<EvaluateTool.Evaluation>("evaluate", new() { ["projectPath"] = project, ["code"] = "Lib.Numbers.Twice(21)" });
         var asm = await server.CallAsync<PagedResult<MethodAsm>>("assembly_asm", new()
         {
-            ["assemblyPath"] = In("Lib", "bin", "Debug", "net10.0", "Lib.dll"),
+            ["assembly"] = In("Lib", "bin", "Debug", "net10.0", "Lib.dll"),
             ["name"] = "Numbers.Twice",
         });
 

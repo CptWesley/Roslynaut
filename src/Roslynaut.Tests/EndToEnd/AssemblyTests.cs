@@ -24,7 +24,7 @@ public class AssemblyTests : EndToEndTest
     [Test]
     public async Task Il_OfTheBuildOutput_AndOfTheSource()
     {
-        var built = await Server.CallAsync<PagedResult<MethodIL>>("assembly_il", new() { ["assemblyPath"] = Sample.ShapesAssembly, ["name"] = "Circle.Area" });
+        var built = await Server.CallAsync<PagedResult<MethodIL>>("assembly_il", new() { ["assembly"] = Sample.ShapesAssembly, ["name"] = "Circle.Area" });
         var compiled = await Server.CallAsync<PagedResult<MethodIL>>("symbol_il", new() { ["projectPath"] = Sample.Solution, ["symbol"] = "Shapes.Circle.Area" });
 
         built.Items.Should().Equal(new MethodIL("System.Double Shapes.Circle::Area()", AreaIL));
@@ -34,7 +34,7 @@ public class AssemblyTests : EndToEndTest
     [Test]
     public async Task Il_OfAType_ListsEachMethod()
     {
-        var methods = await Server.CallAsync<PagedResult<MethodIL>>("assembly_il", new() { ["assemblyPath"] = Sample.ShapesAssembly, ["name"] = "Shapes.Rectangle" });
+        var methods = await Server.CallAsync<PagedResult<MethodIL>>("assembly_il", new() { ["assembly"] = Sample.ShapesAssembly, ["name"] = "Shapes.Rectangle" });
 
         // In metadata order: the primary constructor comes first.
         methods.Items.Select(method => method.Method).Should().Equal(
@@ -51,7 +51,7 @@ public class AssemblyTests : EndToEndTest
     public async Task Il_OfOverloads_OfAProperty_AndOfAType()
     {
         async Task<IEnumerable<string>> BuiltAsync(string name) =>
-            (await Server.CallAsync<PagedResult<MethodIL>>("assembly_il", new() { ["assemblyPath"] = Sample.ShapesAssembly, ["name"] = name })).Items.Select(method => method.Method);
+            (await Server.CallAsync<PagedResult<MethodIL>>("assembly_il", new() { ["assembly"] = Sample.ShapesAssembly, ["name"] = name })).Items.Select(method => method.Method);
         async Task<IEnumerable<string>> CompiledAsync(string symbol) =>
             (await Server.CallAsync<PagedResult<MethodIL>>("symbol_il", new() { ["projectPath"] = Sample.Solution, ["symbol"] = symbol })).Items.Select(method => method.Method);
 
@@ -102,8 +102,8 @@ public class AssemblyTests : EndToEndTest
         var assembly = Path.Combine(Path.GetDirectoryName(project)!, "bin", "Debug", "net10.0", "NestedIl.dll");
 
         var compiled = await Server.CallAsync<PagedResult<MethodIL>>("symbol_il", new() { ["projectPath"] = project, ["symbol"] = "Outer.Inner.Count" });
-        var built = await Server.CallAsync<PagedResult<MethodIL>>("assembly_il", new() { ["assemblyPath"] = assembly, ["name"] = "Outer.Inner.Count" });
-        var decompiled = await Server.CallAsync<PagedResult<DecompiledMember>>("decompile", new() { ["assemblyPath"] = assembly, ["name"] = "Edits.Outer`1+Inner" });
+        var built = await Server.CallAsync<PagedResult<MethodIL>>("assembly_il", new() { ["assembly"] = assembly, ["name"] = "Outer.Inner.Count" });
+        var decompiled = await Server.CallAsync<PagedResult<DecompiledMember>>("decompile", new() { ["assembly"] = assembly, ["name"] = "Edits.Outer`1+Inner" });
 
         build.Succeeded.Should().BeTrue();
         compiled.Items.Select(method => method.Method).Should().Equal("System.Int32 Edits.Outer`1/Inner::Count()");
@@ -151,7 +151,7 @@ public class AssemblyTests : EndToEndTest
         (await Server.CallAsync<BuildTool.BuildResult>("build", new() { ["projectPath"] = project })).Succeeded.Should().BeTrue();
         var decompiled = await Server.CallAsync<PagedResult<DecompiledMember>>("decompile", new()
         {
-            ["assemblyPath"] = Sample.In("edits", "FileLocalIl", "bin", "Debug", "net10.0", "FileLocalIl.dll"), ["name"] = "Helper",
+            ["assembly"] = Sample.In("edits", "FileLocalIl", "bin", "Debug", "net10.0", "FileLocalIl.dll"), ["name"] = "Helper",
         });
 
         il.Items.Select(method => Regex.Replace(method.Method, "F[0-9A-F]+__", "F__")).Should().BeEquivalentTo(
@@ -165,7 +165,7 @@ public class AssemblyTests : EndToEndTest
     [Test]
     public async Task Asm_OfTheBuildOutput_AndOfTheSource()
     {
-        var built = await Server.CallAsync<PagedResult<MethodAsm>>("assembly_asm", new() { ["assemblyPath"] = Sample.ShapesAssembly, ["name"] = "Rectangle.Area" });
+        var built = await Server.CallAsync<PagedResult<MethodAsm>>("assembly_asm", new() { ["assembly"] = Sample.ShapesAssembly, ["name"] = "Rectangle.Area" });
         var compiled = await Server.CallAsync<PagedResult<MethodAsm>>("symbol_asm", new() { ["projectPath"] = Sample.Solution, ["symbol"] = "Rectangle.Area" });
 
         var debug = built.Items.Should().ContainSingle().Subject;
@@ -228,8 +228,8 @@ public class AssemblyTests : EndToEndTest
     [Test]
     public async Task Decompile_APackageType_AndAMethodOfTheBuild()
     {
-        var greeter = await Server.CallAsync<PagedResult<DecompiledMember>>("decompile", new() { ["assemblyPath"] = Sample.GreetingsAssembly, ["name"] = "Greeter" });
-        var create = await Server.CallAsync<PagedResult<DecompiledMember>>("decompile", new() { ["assemblyPath"] = Sample.ShapesAssembly, ["name"] = "Registry.Create" });
+        var greeter = await Server.CallAsync<PagedResult<DecompiledMember>>("decompile", new() { ["assembly"] = Sample.GreetingsAssembly, ["name"] = "Greeter" });
+        var create = await Server.CallAsync<PagedResult<DecompiledMember>>("decompile", new() { ["assembly"] = Sample.ShapesAssembly, ["name"] = "Registry.Create" });
 
         // The constant from Base is compiled in.
         greeter.Items.Should().ContainSingle().Which.Should().Match<DecompiledMember>(member => member.Member == "Roslynaut.E2E.Greetings.Greeter");
@@ -262,8 +262,8 @@ public class AssemblyTests : EndToEndTest
     [Test]
     public async Task AssemblySources_ListsThePdbsDocuments_AndFetchesThem()
     {
-        var documents = await Server.CallAsync<PagedResult<SourceDocument>>("assembly_sources", new() { ["assemblyPath"] = Sample.GreetingsAssembly });
-        var greeter = await Server.CallAsync<PagedResult<SourceDocument>>("assembly_sources", new() { ["assemblyPath"] = Sample.GreetingsAssembly, ["member"] = "Greeter.Hello" });
+        var documents = await Server.CallAsync<PagedResult<SourceDocument>>("assembly_sources", new() { ["assembly"] = Sample.GreetingsAssembly });
+        var greeter = await Server.CallAsync<PagedResult<SourceDocument>>("assembly_sources", new() { ["assembly"] = Sample.GreetingsAssembly, ["member"] = "Greeter.Hello" });
 
         var obj = Sample.In("packages-src", "Greetings", "obj", "Release", "net10.0");
         documents.Items.Should().BeEquivalentTo(

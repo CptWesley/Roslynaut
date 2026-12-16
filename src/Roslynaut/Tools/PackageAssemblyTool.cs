@@ -37,7 +37,7 @@ public sealed class PackageAssemblyTool(NuGetService nuget, PdbService pdbs) : I
     [McpServerTool(Name = "package_assembly", ReadOnly = true)]
     [Description("Downloads a NuGet package into the global packages folder, where restore finds it later, and returns the paths of its assemblies "
         + "for each of the project's target frameworks, and of its readme. decompile, assembly_sources, assembly_il and assembly_asm take those paths, "
-        + "so a package's API can be read before adding it. Its documentation comments, if any, sit next to each assembly in a .xml file. "
+        + "or the package itself as 'Id@Version', so a package's API can be read before adding it. Its documentation comments, if any, sit next to each assembly in a .xml file. "
         + "Symbols tells per assembly whether it has a PDB (looking on the symbol servers too) and SourceLink, so its original source can be read.")]
     private async Task<PackageAssemblies> GetPackageAssembliesAsync(
         [Description(ToolDefaults.ProjectPath)] string projectPath,

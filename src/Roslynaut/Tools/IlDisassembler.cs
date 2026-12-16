@@ -25,12 +25,6 @@ internal static partial class IlDisassembler
     // IL is verbose, so pages are smaller than for other tools.
     public const int DefaultPageSize = 10;
 
-    public const string AssemblyPath = "Path to the .dll or .exe.";
-
-    public const string AssemblyPathOrSymbol = "Path to the .dll or .exe; or leave this out and give projectPath and symbol.";
-
-    public const string SymbolProject = "With symbol, instead of assemblyPath: the .sln, .slnx or .csproj whose code and references the symbol path searches.";
-
     public const string Name = "Type or method name, optionally partially qualified, e.g. 'System.String.Concat', 'Dictionary.TryGetValue' or 'Outer.Nested'; "
         + "or a documentation ID such as 'M:Ns.Type.Method(System.Int32)'. A method name returns all its overloads. "
         + "A generic arity, as in 'List`1' or 'List<T>', must match; without one, any arity does.";
