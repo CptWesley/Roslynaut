@@ -45,32 +45,31 @@ public sealed partial class McpServerService(IEnumerable<IMcpTool> tools, JsonSe
         Roslynaut sees C# code as the compiler does and edits it through Roslyn. Prefer its tools to reading whole files and grepping: they
         tell overloads, partial types, generated code and interface calls apart.
 
-        Every code tool takes projectPath: pass the solution, and the same path each time, as the first call loads it and later calls reuse
-        that. Changes on disk show up in the next call. Point at a symbol by path ('OrderService.Submit(Order)') or by filePath, line and
-        column.
+        Every code tool takes projectPath: pass the solution, and the same path each time, as later calls reuse what the first loaded.
+        Changes on disk show up in the next call. Point at a symbol by path ('OrderService.Submit(Order)') or by filePath, line and column.
 
         - Find: workspace_symbols by name; find_symbols by regex and structure (attribute, base type, modifiers); find_operations by what
           code does (throws, calls, locks, awaits); search_pattern for text, comments too; document_symbols outlines a file, list_symbols a type.
-        - Read: symbol_source gives one declaration, from a referenced assembly's PDB too; definition gives signature and docs;
-          decompile, symbol_il and symbol_asm take a package's symbol path too; decompile with lowered shows closures and
-          hidden allocations; decompile and the assembly_ tools take any package as Id@Version; generated_sources.
+        - Read: symbol_source gives one declaration, definition its signature and docs; these, decompile, symbol_il and symbol_asm take a
+          package's symbol path too; decompile with lowered shows closures and hidden allocations; decompile and the assembly_ tools take
+          any package as Id@Version; generated_sources.
         - Relations: references, callers, callees, call_paths, implementations, type_hierarchy, throws, di_registrations (which class an
-          interface gets), aspnet_endpoints (which code handles a URL), resolve_stack_trace (logged stack trace to source),
-          find_tests, affected_tests (the tests to run after a change, with a run_tests Filter).
+          interface gets), aspnet_endpoints (a URL's handler), resolve_stack_trace (logged trace to source),
+          find_tests, affected_tests (which to run after a change, with a run_tests Filter).
         - At a spot: expression_info, signature_help, completion, inlay_hints, document_highlight, control_flow, data_flow, syntax_tree.
-        - Edit, all writing to disk: replace_symbol_body (the declaration as symbol_source gave it), insert_before_symbol,
+        - Edit, on disk: replace_symbol_body (the declaration as symbol_source gave it), insert_before_symbol,
           insert_after_symbol, safe_delete_symbol; rename_symbol, change_signature, extract_interface, move_to_namespace across the
           solution; code_actions and apply_code_action (an IDE's light bulb); fix_all, format, organize_usings. preview_edit shows the
           errors text edits would cause. Retry an edit refused because a file changed.
         - Check: diagnostics without building, after each edit (aot: trim and AOT warnings); build; run_tests (testOutput, coverage, repeat,
-          hangTimeout, mutate); verify_pending for Verify snapshots; workspace_options picks the framework or configuration #if code is seen for.
+          hangTimeout, mutate); verify_pending for Verify snapshots; workspace_options picks the framework or configuration for #if code.
         - MSBuild: msbuild_evaluate, msbuild_property_trace, project_info, project_graph. build with binlogPath keeps a log for
           build_problems, build_target_why, build_property_trace, build_file_origin, build_incrementality, build_log_search, build_diff.
         - Packages: package_search, package_info, package_why, packages (outdated, vulnerable), package_licenses, package_contents,
-          nuget_config (restore errors), package_assembly (a package's API before adding it), package_upgrade_check, assembly_diff
+          nuget_config (restore errors), package_assembly (the API before adding it), package_upgrade_check, assembly_diff
           (code of two versions); public_api and api_diff show what breaks callers.
-        - Speed: process_cpu profiles a process, program or test; symbol_asm (pgoWorkload for long-running code), symbol_il,
-          type_layout; process_calls counts calls; benchmark compares versions.
+        - Speed: process_cpu profiles a process, program or test; symbol_asm (pgoWorkload for long-running code), type_layout;
+          process_calls counts calls; benchmark compares versions.
         - Memory: process_counters, process_allocations, process_heap twice with compareTo (what grows), process_objects, process_roots.
         - Processes: dotnet_processes finds them; process_threads (hangs, deadlocks), process_async (stuck awaits), process_events
           (exceptions, logs, contention, GCs, HTTP), process_dump. Inspection tools read dumps too; process_cpu, process_allocations and
@@ -78,7 +77,7 @@ public sealed partial class McpServerService(IEnumerable<IMcpTool> tools, JsonSe
         - Debugger, one session: debug_start, debug_test or debug_attach; debug_inspect, debug_set, debug_resume, debug_breakpoints;
           debug_stop.
         - Quality: unused_symbols, find_duplicates, code_metrics, namespace_graph (layering cycles), resources (.resx gaps, unused ones).
-        - regex_test tries a .NET regex. evaluate runs C# against the code, benchmark measures it; both need ROSLYNAUT_ALLOW_EVALUATE=true.
+        - regex_test tries a .NET regex. evaluate runs C# against the code; it and benchmark need ROSLYNAUT_ALLOW_EVALUATE=true.
         """;
 
     /// <summary>What follows <see cref="Instructions"/> when the tools' schemas leave out descriptions.</summary>
