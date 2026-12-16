@@ -91,7 +91,7 @@ On Linux, each loaded project or solution watches its files through a few inotif
 - **Projects and MSBuild**: `project_graph`, `project_info`, `workspace_options`, `msbuild_evaluate`, `msbuild_property_trace`
 - **Builds and binary logs**: `build`, `build_problems`, `build_diff`, `build_file_origin`, `build_incrementality`, `build_log_search`, `build_property_trace`, `build_target_why`
 - **Tests**: `find_tests`, `run_tests` (also mutation testing with Stryker.NET), `affected_tests`, `verify_pending`
-- **NuGet packages**: `packages`, `package_info`, `package_search`, `package_why`, `package_upgrade_check`, `package_licenses`, `package_contents`, `package_assembly`, `nuget_config`
+- **NuGet packages**: `packages`, `package_info`, `package_search`, `package_why`, `package_upgrade_check`, `package_diff`, `package_licenses`, `package_contents`, `package_assembly`, `nuget_config`
 - **IL, JIT and decompilation**: `symbol_il`, `symbol_asm`, `assembly_il`, `assembly_asm`, `type_layout`, `decompile`, `assembly_sources`, `resolve_stack_trace`
 - **Running code**: `evaluate`, `benchmark` (off by default, see below)
 - **Processes and dumps**: `dotnet_processes`, `process_threads`, `process_heap`, `process_objects`, `process_roots`, `process_async`, `process_dump`, `process_cpu`, `process_allocations`, `process_counters`, `process_events`, `process_calls`

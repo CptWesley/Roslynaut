@@ -36,7 +36,7 @@ public sealed class PackageUpgradeCheckTool(WorkspaceService workspace, NuGetSer
         var (before, after) = (loaded.Solution, loaded.Solution);
         foreach (var package in packages)
         {
-            var (id, version) = package.Split('@', 2) is [var name, var number] ? (name, number) : (package, null);
+            var (id, version) = NuGetService.Parse(package);
             var identity = await nuget.ResolveAsync(projectPath, id, version, cancellationToken);
             var directory = await nuget.DownloadAsync(projectPath, identity, cancellationToken);
             using var reader = new PackageFolderReader(directory);

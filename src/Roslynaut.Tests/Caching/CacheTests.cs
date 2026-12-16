@@ -203,6 +203,17 @@ public class CacheTests
         AssemblyLoader.ContentKey(assemblies.Read(path)).Should().NotBe(key);
     }
 
+    // A package's assembly has its dependencies elsewhere in the NuGet cache, in the versions of the project that references it.
+    [Test]
+    public void ContentKey_OfFile_ChangesWithTheDependenciesItIsGiven()
+    {
+        using var assemblies = new AssemblyLoader();
+        var assembly = assemblies.Read(typeof(CacheTests).Assembly.Location);
+        LoadedAssembly With(Type type) => assembly with { Dependencies = new(new Dictionary<string, string> { ["Dependency"] = type.Assembly.Location }) };
+
+        new[] { assembly, With(typeof(AssemblyLoader)), With(typeof(Mono.Cecil.ModuleDefinition)) }.Select(AssemblyLoader.ContentKey).Should().OnlyHaveUniqueItems();
+    }
+
     // Each emit writes a file of another name, beside every other compilation's.
     [Test]
     public async Task ContentKey_OfCompilation_IsTheSameForEveryEmit()
