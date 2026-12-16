@@ -107,30 +107,56 @@ public class PackageTests : EndToEndTest
     {
         var hi = await Server.CallAsync<PagedResult<DecompiledMember>>("decompile", new()
         {
-            ["projectPath"] = Sample.AppProject, ["package"] = $"{Greetings}@2.0.0", ["name"] = "Greeter.Hi",
+            ["projectPath"] = Sample.AppProject, ["assembly"] = $"{Greetings}@2.0.0", ["name"] = "Greeter.Hi",
         });
 
         hi.Items.Should().ContainSingle().Which.Code.Should().Contain("return \"Hi, \" + name + \"!\";");
-        (await Server.CallFailingAsync("decompile", new() { ["projectPath"] = Sample.AppProject, ["package"] = $"{Greetings}@1.0.0", ["name"] = "Greeter.Hi" }))
-            .Should().Be($"An error occurred invoking 'decompile': No type or member matches Greeter.Hi in {Greetings} 1.0.0 (net10.0: {Greetings}.dll). "
+        (await Server.CallFailingAsync("decompile", new() { ["projectPath"] = Sample.AppProject, ["assembly"] = $"{Greetings}@1.0.0", ["name"] = "Greeter.Hi" }))
+            .Should().Be($"An error occurred invoking 'decompile': No type or member matches Greeter.Hi in {Greetings}@1.0.0 (net10.0: {Greetings}.dll). "
                 + $"It depends on {Base} (>= 1.0.0), which may have it.");
-        (await Server.CallFailingAsync("decompile", new() { ["package"] = Greetings, ["name"] = "Greeter.Hi" }))
-            .Should().Be("An error occurred invoking 'decompile': Pass projectPath and name with package, and no assemblyPath or symbol.");
+        (await Server.CallFailingAsync("decompile", new() { ["projectPath"] = Sample.AppProject, ["assembly"] = $"{Greetings}@2.0.0", ["symbol"] = "Greeter.Hello" }))
+            .Should().Be("An error occurred invoking 'decompile': Pass assembly or symbol, not both: a symbol is read from the version the project references.");
     }
 
     [Test]
-    public async Task PackageDiff_OfAMember_BetweenTwoVersions()
+    public async Task AssemblyTools_OnAnotherVersionOfAPackage()
     {
-        var diff = await Server.CallAsync<PackageDiff>("package_diff", new()
+        Dictionary<string, object?> hi = new() { ["projectPath"] = Sample.AppProject, ["assembly"] = $"{Greetings}@2.0.0", ["name"] = "Greeter.Hi" };
+
+        var il = await Server.CallAsync<PagedResult<MethodIL>>("assembly_il", hi);
+        var asm = await Server.CallAsync<PagedResult<MethodAsm>>("assembly_asm", hi);
+        var sources = await Server.CallAsync<PagedResult<SourceDocument>>("assembly_sources", new()
         {
-            ["projectPath"] = Sample.AppProject, ["id"] = Greetings, ["from"] = "1.0.0", ["to"] = "2.0.0", ["name"] = "Greeter.Hello",
+            ["projectPath"] = Sample.AppProject, ["assembly"] = $"{Greetings}@2.0.0", ["member"] = "Greeter.Hi",
+        });
+
+        il.Items.Should().ContainSingle().Which.IL.Should().Contain("Hi, ");
+        asm.Items.Should().ContainSingle().Which.Asm.Should().Contain("Greeter:Hi");
+        sources.Items.Should().ContainSingle().Which.Source.Should().Contain("string Hi(string name)");
+    }
+
+    [Test]
+    public async Task AssemblyDiff_OfAMember_BetweenTwoVersions()
+    {
+        var diff = await Server.CallAsync<AssemblyDiff>("assembly_diff", new()
+        {
+            ["projectPath"] = Sample.AppProject, ["from"] = $"{Greetings}@1.0.0", ["to"] = $"{Greetings}@2.0.0", ["name"] = "Greeter.Hello",
         });
 
         diff.Should().BeEquivalentTo(
-            new PackageDiff(Greetings, new("1.0.0", "net10.0", [$"{Base} (>= 1.0.0)"]), new("2.0.0", "net10.0", [$"{Base} (>= 1.0.0)"]), []),
+            new AssemblyDiff(new($"{Greetings}@1.0.0", "net10.0", [$"{Base} (>= 1.0.0)"]), new($"{Greetings}@2.0.0", "net10.0", [$"{Base} (>= 1.0.0)"]), []),
             options => options.Excluding(result => result.Members));
         var hello = diff.Members.Should().ContainSingle().Subject;
         (hello.Member, hello.Change).Should().Be(("System.String Roslynaut.E2E.Greetings.Greeter::Hello(System.String)", MemberChange.Changed));
+
+        // A file against the package it came from.
+        var file = await Server.CallAsync<AssemblyDiff>("assembly_diff", new()
+        {
+            ["projectPath"] = Sample.AppProject, ["from"] = Sample.GreetingsAssembly, ["to"] = $"{Greetings}@1.0.0", ["name"] = "Greeter",
+        });
+        file.From.Should().BeEquivalentTo(new DiffedAssembly(Sample.GreetingsAssembly, null, []));
+        file.Members.Should().Equal(new MemberDiff("Roslynaut.E2E.Greetings.Greeter", MemberChange.Same, null));
+
         hello.Diff!.Split('\n').Where(line => line[0] is '+' or '-').Select(line => line.TrimEnd()).Should().Equal("+using System;", "+", "+[Obsolete(\"Use Hi.\")]");
     }
 

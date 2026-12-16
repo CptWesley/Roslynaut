@@ -52,8 +52,8 @@ public sealed partial class McpServerService(IEnumerable<IMcpTool> tools, JsonSe
         - Find: workspace_symbols by name; find_symbols by regex and structure (attribute, base type, modifiers); find_operations by what
           code does (throws, calls, locks, awaits); search_pattern for text, comments too; document_symbols outlines a file, list_symbols a type.
         - Read: symbol_source gives one declaration, from a referenced assembly's PDB too; definition gives signature and docs;
-          decompile, symbol_il and symbol_asm take a package's symbol path too; decompile reads any package version, and lowered code
-          (closures, hidden allocations); generated_sources.
+          decompile, symbol_il and symbol_asm take a package's symbol path too; decompile with lowered shows closures and
+          hidden allocations; decompile and the assembly_ tools take any package as Id@Version; generated_sources.
         - Relations: references, callers, callees, call_paths, implementations, type_hierarchy, throws, di_registrations (which class an
           interface gets), aspnet_endpoints (which code handles a URL), resolve_stack_trace (logged stack trace to source),
           find_tests, affected_tests (the tests to run after a change, with a run_tests Filter).
@@ -67,8 +67,8 @@ public sealed partial class McpServerService(IEnumerable<IMcpTool> tools, JsonSe
         - MSBuild: msbuild_evaluate, msbuild_property_trace, project_info, project_graph. build with binlogPath keeps a log for
           build_problems, build_target_why, build_property_trace, build_file_origin, build_incrementality, build_log_search, build_diff.
         - Packages: package_search, package_info, package_why, packages (outdated, vulnerable), package_licenses, package_contents,
-          nuget_config (restore errors), package_assembly (a package's API before adding it), package_upgrade_check, package_diff (code
-          of two versions); public_api and api_diff show what breaks callers.
+          nuget_config (restore errors), package_assembly (a package's API before adding it), package_upgrade_check, assembly_diff
+          (code of two versions); public_api and api_diff show what breaks callers.
         - Speed: process_cpu profiles a process, program or test; symbol_asm (pgoWorkload for long-running code), symbol_il,
           type_layout; process_calls counts calls; benchmark compares versions.
         - Memory: process_counters, process_allocations, process_heap twice with compareTo (what grows), process_objects, process_roots.
