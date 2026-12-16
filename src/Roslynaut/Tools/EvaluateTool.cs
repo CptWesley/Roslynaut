@@ -36,11 +36,14 @@ public sealed class EvaluateTool(WorkspaceService workspace, AssemblyLoader asse
             throw new McpException("timeoutSeconds must be at least 1.");
 
         var references = new List<string>();
-        foreach (var project in (await workspace.GetAsync(projectPath)).Solution.Projects)
+        var projects = (await workspace.GetAsync(projectPath)).Solution.Projects.ToList();
+        var names = projects.Select(project => project.AssemblyName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var project in projects)
         {
-            var compiled = await assemblies.CompileAsync((await project.GetCompilationAsync(cancellationToken))!);
+            var compiled = await assemblies.CompileAsync(await WorkspaceService.CompilationAsBuiltAsync(project, cancellationToken));
             references.Add(compiled.Path.Value);
-            references.AddRange(compiled.Dependencies.Value.Values);
+            // Not the projects again, which can be built for another framework there: a script takes one assembly of a name.
+            references.AddRange(compiled.Dependencies.Value.Where(dependency => !names.Contains(dependency.Key)).Select(dependency => dependency.Value));
         }
 
         return await RunAsync(references.Distinct(StringComparer.OrdinalIgnoreCase), code, TimeSpan.FromSeconds(timeoutSeconds), cancellationToken);
