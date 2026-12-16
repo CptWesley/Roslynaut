@@ -30,6 +30,11 @@
 - assembly_sources takes projectPath and the symbol path of a referenced assembly's symbol instead of assemblyPath and member.
 - resolve_stack_trace with referenced gives the frames of referenced assemblies, such as packages and the framework, their symbol path and their line in the source their PDB lists, downloaded as for symbol_source, telling overloads apart by the frame's parameter types. Those frames had no symbol.
 - workspace_symbols with includeReferenced also finds the types of referenced assemblies, after the solution's declarations.
+- run_tests with testOutput returns what each test wrote, passed ones too, such as a throwaway test that prints how a library behaves. It took a run of dotnet test with a detailed console logger to see it.
+- run_tests lists the skipped and inconclusive tests by name with the reason, in SkippedTests. It only counted them.
+- run_tests takes environment variables for the build and the tests (environment).
+- run_tests with stackTraces false leaves out the failures' stack traces, for a shorter result where the messages say enough, as for snapshot mismatches.
+- run_tests under Microsoft.Testing.Platform keeps what a failed test wrote out of its message and stack trace. Lines it wrote that began with "at" showed up in the stack trace.
     </PackageReleaseNotes>
     <Authors>Wesley Baartman</Authors>
     <Copyright>Copyright (c) 2026 Wesley Baartman</Copyright>

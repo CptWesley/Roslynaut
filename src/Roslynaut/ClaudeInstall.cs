@@ -55,8 +55,8 @@ internal static partial class ClaudeInstall
         ["diagnostics", "build", "build_problems"]);
 
     private static readonly Suggestion TestHint = new(
-        "The roslynaut MCP server's affected_tests finds the tests a change can break, with a Filter for its run_tests, which can also add "
-        + "coverage, repeat flaky tests and dump hangs; verify_pending shows and accepts the snapshots Verify tests received.",
+        "The roslynaut MCP server's affected_tests finds the tests a change can break, with a Filter for its run_tests, which can also "
+        + "return what the tests write (testOutput), measure coverage, repeat flaky tests and dump hangs; verify_pending shows and accepts the snapshots Verify tests received.",
         ["affected_tests", "run_tests", "verify_pending"]);
 
     private static readonly Suggestion ResourcesHint = new(

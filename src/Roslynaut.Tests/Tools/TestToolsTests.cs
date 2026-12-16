@@ -205,6 +205,29 @@ public class BuildAndRunTestsTests
             }
             """);
 
+        // Apart, for the tests that filter on it.
+        File.WriteAllText(Path.Combine(directory.FullName, "OutputTests.cs"), """
+            using NUnit.Framework;
+
+            namespace Sample;
+
+            [Category("Output")]
+            public class OutputTests
+            {
+                [Test] public void Writes()
+                {
+                    TestContext.Out.WriteLine("tag: " + System.Environment.GetEnvironmentVariable("ROSLYNAUT_TAG"));
+                    System.Console.Error.WriteLine("an error");
+                }
+
+                [Test] public void WritesMuch() => TestContext.Out.Write(new string('x', 10_005));
+                [Test] public void WritesAndFails() { TestContext.Out.WriteLine("before failing"); Assert.Fail("on purpose"); }
+                [TestCase(1)] [TestCase(2)] public void Assumes(int number) => Assume.That(number, Is.EqualTo(1), "only one");
+                [Test] public void Inconclusive() { TestContext.Out.WriteLine("tried"); Assert.Inconclusive("cannot tell"); }
+                [Test, Ignore("Not now")] public void Ignored() { }
+            }
+            """);
+
         // Hangs only while a file next to the test assembly says so.
         File.WriteAllText(Path.Combine(directory.FullName, "HangTests.cs"), """
             using NUnit.Framework;
@@ -248,11 +271,32 @@ public class BuildAndRunTestsTests
     [Test]
     public async Task RunTests_CountsOutcomes_AndReportsFailures()
     {
-        var run = await RunTestsTool.RunTestsAsync(project);
+        var run = await RunTestsTool.RunTestsAsync(project, "TestCategory!=Output");
 
         (run.Succeeded, run.Total, run.Passed, run.Failed, run.Skipped).Should().Be((false, 4, 2, 1, 1));
+        run.SkippedTests.Should().Equal(new RunTestsTool.SkippedTest("Ignored", "Not now"));
+        run.Outputs.Should().BeNull();
         run.Failures.Should().ContainSingle().Which.Should().Match<RunTestsTool.TestFailure>(failure =>
             failure.Test == "Fails" && failure.Message!.Contains("Expected: 3") && failure.StackTrace!.Contains("SampleTests.cs"));
+    }
+
+    [Test]
+    public async Task RunTests_WithTestOutput_ReturnsWhatEachTestWrote()
+    {
+        var run = await RunTestsTool.RunTestsAsync(project, "TestCategory=Output", testOutput: true,
+            environment: new Dictionary<string, string> { ["ROSLYNAUT_TAG"] = "new code" }, stackTraces: false);
+
+        (run.Total, run.Passed, run.Failed, run.Skipped).Should().Be((7, 3, 1, 3));
+        var outputs = run.Outputs!.ToDictionary(output => output.Test);
+        outputs["Writes"].Should().Be(new RunTestsTool.TestOutput("Writes", "Passed", "tag: new code\nan error"));
+        outputs["WritesMuch"].Output.Should().Be($"{new string('x', 10_000)}… (5 more characters)");
+        outputs["WritesAndFails"].Should().Be(new RunTestsTool.TestOutput("WritesAndFails", "Failed", "before failing"));
+        outputs["Inconclusive"].Output.Should().StartWith("tried");
+        // NUnit writes the reason a test did not run to its output too, which says nothing more.
+        outputs.Keys.Should().BeEquivalentTo("Writes", "WritesMuch", "WritesAndFails", "Inconclusive");
+        run.Failures.Should().Equal(new RunTestsTool.TestFailure("WritesAndFails", "Failed", "on purpose", null));
+        run.SkippedTests.Select(test => test.Test).Should().BeEquivalentTo("Assumes(2)", "Inconclusive", "Ignored");
+        run.SkippedTests.Single(test => test.Test == "Inconclusive").Reason.Should().Be("cannot tell");
     }
 
     [Test]
@@ -438,6 +482,46 @@ public class TestingPlatformTests
             .Be("AssertionException: Expected 1 + 1 to be equal to 3\n\nbut found 2\n\nat Assert.That(1 + 1).IsEqualTo(3)");
     }
 
+    // As --output Detailed writes it: the tests' own lines are indented, so those that look like a result or a stack frame are not taken for one.
+    [Test]
+    public void SummarizeConsole_ReadsSkippedTestsAndOutputs()
+    {
+        var run = RunTestsTool.SummarizeConsole(2, """
+            passed Xu.Tests.Writes (0ms)
+              from C:\src\Xu\bin\Debug\net10.0\Xu.dll (net10.0|x64)
+              Standard output
+                failed Other (1ms)
+                
+              Error output
+                an error
+            skipped Xu.Tests.Skips(text: "a (b)")
+              Not now
+              from C:\src\Xu\bin\Debug\net10.0\Xu.dll (net10.0|x64)
+            failed Xu.Tests.Fails (1ms)
+              on purpose
+              from C:\src\Xu\bin\Debug\net10.0\Xu.dll (net10.0|x64)
+              on purpose
+                at Xu.Tests.Fails() in C:\src\Xu\T.cs:5
+              Standard output
+                at sea
+                
+              Error output
+            C:\src\Xu\bin\Debug\net10.0\Xu.dll (net10.0|x64) failed with 1 error(s) [+1/x1/?1] (289ms)
+
+            Test run summary: Failed!
+              total: 3
+              failed: 1
+              succeeded: 1
+              skipped: 1
+            """);
+
+        run.SkippedTests.Should().Equal(new RunTestsTool.SkippedTest("Xu.Tests.Skips(text: \"a (b)\")", "Not now"));
+        run.Failures.Should().Equal(new RunTestsTool.TestFailure("Xu.Tests.Fails", "Failed", "on purpose", @"at Xu.Tests.Fails() in C:\src\Xu\T.cs:5"));
+        run.Outputs.Should().Equal(
+            new RunTestsTool.TestOutput("Xu.Tests.Writes", "Passed", "failed Other (1ms)\n\nan error"),
+            new RunTestsTool.TestOutput("Xu.Tests.Fails", "Failed", "at sea"));
+    }
+
     [Test]
     public void SummarizeConsole_WithoutTests_KeepsTheOutput()
     {
@@ -484,6 +568,17 @@ public class TestingPlatformRunTests
                 {
                     [Xunit.Fact] public void Passes() => Xunit.Assert.Equal(2, 1 + 1);
                     [Xunit.Fact] public void Fails() => Xunit.Assert.Equal(3, 1 + 1);
+                    [Xunit.Fact(Skip = "Not now")] public void Skips() { }
+                    [Xunit.Fact] public void Writes()
+                    {
+                        Xunit.TestContext.Current.TestOutputHelper!.WriteLine("first " + Environment.GetEnvironmentVariable("ROSLYNAUT_TAG"));
+                        Xunit.TestContext.Current.TestOutputHelper!.WriteLine("    at second");
+                    }
+                    [Xunit.Fact] public void WritesAndFails()
+                    {
+                        Xunit.TestContext.Current.TestOutputHelper!.WriteLine("before failing");
+                        Xunit.Assert.Fail("on purpose");
+                    }
                 }
                 """),
             ("Tu", "TUnit", "0.57.24", """
@@ -492,6 +587,17 @@ public class TestingPlatformRunTests
                 {
                     [Test] public async Task Passes() => await Assert.That(1 + 1).IsEqualTo(2);
                     [Test] public async Task Fails() => await Assert.That(1 + 1).IsEqualTo(3);
+                    [Test, Skip("Not now")] public void Skips() { }
+                    [Test] public void Writes()
+                    {
+                        Console.WriteLine("first " + Environment.GetEnvironmentVariable("ROSLYNAUT_TAG"));
+                        Console.WriteLine("    at second");
+                    }
+                    [Test] public void WritesAndFails()
+                    {
+                        Console.WriteLine("before failing");
+                        Assert.Fail("on purpose");
+                    }
                 }
                 """),
         })
@@ -509,6 +615,7 @@ public class TestingPlatformRunTests
     [OneTimeTearDown]
     public void DeleteProjects() => directory.Delete(recursive: true);
 
+
     [TestCase("Xu")]
     [TestCase("Tu")]
     public async Task RunTests_CountsAndFilters(string name)
@@ -517,11 +624,25 @@ public class TestingPlatformRunTests
         RunTestsTool.UsesTestingPlatform(project).Should().BeTrue();
 
         var run = await RunTestsTool.RunTestsAsync(project);
-        (run.Succeeded, run.Total, run.Passed, run.Failed).Should().Be((false, 2, 1, 1), run.Output ?? string.Join("\n", run.BuildErrors));
-        run.Failures.Should().ContainSingle().Which.Message.Should().Contain("3");
+        (run.Succeeded, run.Total, run.Passed, run.Failed, run.Skipped).Should().Be((false, 5, 2, 2, 1), run.Output ?? string.Join("\n", run.BuildErrors));
+        run.Failures.Should().ContainSingle(failure => failure.Test.EndsWith(".Fails") || failure.Test == "Fails").Which.Message.Should().Contain("3");
+        run.SkippedTests.Should().ContainSingle().Which.Should().Match<RunTestsTool.SkippedTest>(test => test.Test.EndsWith("Skips") && test.Reason == "Not now");
+        run.Outputs.Should().BeNull();
 
         var filtered = await RunTestsTool.RunTestsAsync(project, $"FullyQualifiedName~{name}.Tests.Passes", workspace: new WorkspaceService());
         (filtered.Succeeded, filtered.Total, filtered.Passed).Should().Be((true, 1, 1));
+    }
+
+    [TestCase("Xu")]
+    [TestCase("Tu")]
+    public async Task RunTests_WithTestOutput_ReturnsWhatEachTestWrote(string name)
+    {
+        var run = await RunTestsTool.RunTestsAsync(Path.Combine(directory.FullName, name, $"{name}.csproj"),
+            testOutput: true, environment: new Dictionary<string, string> { ["ROSLYNAUT_TAG"] = "new code" }, stackTraces: false);
+
+        run.Outputs!.Select(output => (output.Test.Split('.')[^1], output.Outcome, output.Output)).Should().BeEquivalentTo(
+            [("Writes", "Passed", "first new code\n    at second"), ("WritesAndFails", "Failed", "before failing")]);
+        run.Failures.Should().HaveCount(2).And.OnlyContain(failure => failure.StackTrace == null && !failure.Message!.Contains("before failing"));
     }
 }
 

@@ -62,8 +62,8 @@ public sealed partial class McpServerService(IEnumerable<IMcpTool> tools, JsonSe
           insert_after_symbol, safe_delete_symbol; rename_symbol, change_signature, extract_interface, move_to_namespace across the
           solution; code_actions and apply_code_action (an IDE's light bulb); fix_all, format, organize_usings. preview_edit shows the
           errors text edits would cause. Retry an edit refused because a file changed.
-        - Check: diagnostics without building, after each edit (aot: trim and AOT warnings); build; run_tests (coverage, repeat, hangTimeout,
-          mutate); verify_pending for Verify snapshots; workspace_options picks the framework or configuration #if code is seen for.
+        - Check: diagnostics without building, after each edit (aot: trim and AOT warnings); build; run_tests (testOutput, coverage, repeat,
+          hangTimeout, mutate); verify_pending for Verify snapshots; workspace_options picks the framework or configuration #if code is seen for.
         - MSBuild: msbuild_evaluate, msbuild_property_trace, project_info, project_graph. build with binlogPath keeps a log for
           build_problems, build_target_why, build_property_trace, build_file_origin, build_incrementality, build_log_search, build_diff.
         - Packages: package_search, package_info, package_why, packages (outdated, vulnerable), package_licenses, package_contents,
