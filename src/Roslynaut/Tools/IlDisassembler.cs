@@ -48,8 +48,7 @@ internal static partial class IlDisassembler
     /// </summary>
     public static List<IMemberDefinition> FindMembers(ModuleDefinition module, IReadOnlyCollection<string> names)
     {
-        var types = module.GetTypes().Where(type => !IsGenerated(type)).ToList();
-        var members = names.SelectMany(name => Find(types, name)).Distinct().ToList();
+        var members = MatchingMembers(module, names);
         if (members.Count > 0)
             return members;
 
@@ -59,6 +58,13 @@ internal static partial class IlDisassembler
             && queries.Any(query => IsNamed(typeName, query) || IsNamed(typeName, [.. query.SkipLast(1)])));
         throw new McpException($"No type or member matches {string.Join(", ", names)} in {module.Name}."
             + (forwarded is null ? "" : $" {forwarded.FullName} is forwarded to {forwarded.Scope.Name}: pass {forwarded.Scope.Name}.dll instead."));
+    }
+
+    /// <summary>As <see cref="FindMembers"/>, but empty if nothing matches.</summary>
+    public static List<IMemberDefinition> MatchingMembers(ModuleDefinition module, IReadOnlyCollection<string> names)
+    {
+        var types = module.GetTypes().Where(type => !IsGenerated(type)).ToList();
+        return [.. names.SelectMany(name => Find(types, name)).Distinct()];
     }
 
     /// <summary>

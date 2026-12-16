@@ -112,6 +112,115 @@ public sealed class NuGetService(WorkspaceService workspace)
         throw new McpException($"{identity} is not on any package source.");
     });
 
+    /// <summary>The id and the version, if any, of a package given as 'Id@Version' or just 'Id'.</summary>
+    public static (string Id, string? Version) Parse(string package) =>
+        package.Split('@', 2) is [var id, var version] ? (id.Trim(), version.Trim()) : (package.Trim(), null);
+
+    /// <summary>
+    /// Downloads a package and picks its assemblies with code, from lib\, for the first of the target frameworks it has some for. Throws if
+    /// there are none, saying what it depends on: a package such as Swashbuckle.AspNetCore only brings others, which have the code.
+    /// </summary>
+    public async Task<PackageCode> CodeOfAsync(
+        string projectPath, string id, string? version, IReadOnlyList<NuGetFramework> frameworks, CancellationToken cancellationToken)
+    {
+        var identity = await ResolveAsync(projectPath, id, version, cancellationToken);
+        var directory = await DownloadAsync(projectPath, identity, cancellationToken);
+        using var package = new PackageFolderReader(directory);
+        foreach (var target in frameworks)
+        {
+            if (AssembliesFor(package, directory, target, ["lib"]) is ({ } framework, { Count: > 0 } paths))
+                return new(identity, target, framework, paths, DependenciesOf(package, target));
+        }
+
+        var available = package.GetItems("lib").Where(group => group.Items.Any(item => item.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)))
+            .Select(group => group.TargetFramework.GetShortFolderName()).ToList();
+        throw new McpException($"{identity.Id} {identity.Version} has no assemblies with code for {string.Join(", ", frameworks.Select(framework => framework.GetShortFolderName()))}"
+            + (available.Count > 0 ? $", only for {string.Join(", ", available)}: pass one as targetFramework." : ".")
+            + DependencyHint(frameworks.SelectMany(framework => DependenciesOf(package, framework))));
+    }
+
+    /// <summary>Where else the code of a package can be, for an error; nothing if it has no dependencies.</summary>
+    public static string DependencyHint(IEnumerable<PackageDependency> dependencies)
+    {
+        var packages = dependencies.Select(Describe).Distinct().ToList();
+        return packages.Count > 0 ? $" It depends on {string.Join(", ", packages)}, which may have it." : "";
+    }
+
+    /// <summary>A dependency as "Id (>= 1.0.0)".</summary>
+    public static string Describe(PackageDependency dependency) => $"{dependency.Id} {dependency.VersionRange.PrettyPrint()}";
+
+    /// <summary>
+    /// The assemblies of the packages a package depends on, directly or not, by name, downloading them first. Those that cannot be downloaded
+    /// are left out.
+    /// </summary>
+    // ponytail: the nearest version asked for wins, the lowest that exists, as restore picks it for a project with this package alone; a
+    // project's other packages can raise it, which takes a real restore to know.
+    public async Task<IReadOnlyDictionary<string, string>> DependencyAssembliesAsync(string projectPath, PackageCode code, CancellationToken cancellationToken)
+    {
+        var assemblies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { code.Package.Id };
+        for (var level = code.Dependencies; level.Count > 0;)
+        {
+            var asked = level.GroupBy(dependency => dependency.Id, StringComparer.OrdinalIgnoreCase)
+                .Where(group => seen.Add(group.Key))
+                .Select(group => group.MaxBy(dependency => dependency.VersionRange.MinVersion)!)
+                .ToList();
+            var next = new List<PackageDependency>();
+            foreach (var directory in await Task.WhenAll(asked.Select(dependency => DownloadAsync(projectPath, dependency, cancellationToken))))
+            {
+                if (directory is null)
+                    continue;
+
+                using var package = new PackageFolderReader(directory);
+                foreach (var path in AssembliesFor(package, directory, code.Target, ["lib"])?.Paths ?? [])
+                    assemblies.TryAdd(Path.GetFileNameWithoutExtension(path), path);
+                next.AddRange(DependenciesOf(package, code.Target));
+            }
+
+            level = next;
+        }
+
+        return assemblies;
+    }
+
+    /// <summary>The directory of the lowest version a dependency allows, as restore picks it; null if no source has one.</summary>
+    private async Task<string?> DownloadAsync(string projectPath, PackageDependency dependency, CancellationToken cancellationToken)
+    {
+        var range = dependency.VersionRange;
+        if (range is { MinVersion: { } lowest, IsMinInclusive: true })
+        {
+            try
+            {
+                return await DownloadAsync(projectPath, new PackageIdentity(dependency.Id, lowest), cancellationToken);
+            }
+            catch (McpException)
+            {
+                // It was never published, or is gone: restore takes the next one, with the warning NU1603.
+            }
+        }
+
+        try
+        {
+            var versions = await GetMetadataAsync(projectPath, dependency.Id, cancellationToken);
+            return range.FindBestMatch(versions.Select(version => version.Identity.Version)) is { } best
+                ? await DownloadAsync(projectPath, new PackageIdentity(dependency.Id, best), cancellationToken)
+                : null;
+        }
+        catch (McpException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>What a package depends on for a target framework.</summary>
+    private static IReadOnlyList<PackageDependency> DependenciesOf(PackageFolderReader package, NuGetFramework target)
+    {
+        var groups = package.NuspecReader.GetDependencyGroups().ToList();
+        return Nearest(target, groups.Select(group => group.TargetFramework)) is { } nearest
+            ? [.. groups.First(group => group.TargetFramework.Equals(nearest)).Packages]
+            : [];
+    }
+
     /// <summary>The target framework asked for, or else those of the loaded project, or of the solution's projects.</summary>
     public async Task<IReadOnlyList<NuGetFramework>> TargetFrameworksAsync(string projectPath, string? targetFramework)
     {
@@ -213,6 +322,13 @@ public sealed class NuGetService(WorkspaceService workspace)
             throw new McpException(message.Contains("401") || message.Contains("403") ? message + SignInHint : message, e);
         }
     }
+
+    /// <param name="Target">The target framework the assemblies were picked for.</param>
+    /// <param name="Framework">The package's framework nearest to it, whose assemblies these are.</param>
+    /// <param name="Paths">The package's assemblies with code.</param>
+    /// <param name="Dependencies">The packages it depends on directly there.</param>
+    public sealed record PackageCode(
+        PackageIdentity Package, NuGetFramework Target, NuGetFramework Framework, IReadOnlyList<string> Paths, IReadOnlyList<PackageDependency> Dependencies);
 
     private sealed record Config(ISettings Settings, PackageSourceMapping Mapping, IReadOnlyList<SourceRepository> Sources, string GlobalPackagesFolder)
     {

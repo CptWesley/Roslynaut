@@ -71,14 +71,20 @@ public sealed class VerifyPendingTool : IMcpTool
 
         try
         {
-            // 1 when they differ.
-            var (exitCode, output) = await DotnetCli.RunAsync("git", ["diff", "--no-index", "--no-color", "--no-ext-diff", "--", verified, received], TimeSpan.FromMinutes(1), cancellationToken);
-            return exitCode is 0 or 1 ? Cut(output.Trim()) : $"(git diff failed: {output.Trim()})";
+            return Cut(await DiffFilesAsync(verified, received, cancellationToken));
         }
         catch (McpException e)
         {
             return $"({e.Message})";
         }
+    }
+
+    /// <summary>The unified diff of two files, as git diff --no-index makes it.</summary>
+    internal static async Task<string> DiffFilesAsync(string before, string after, CancellationToken cancellationToken)
+    {
+        // 1 when they differ. With core.autocrlf, git would warn after the diff that it will change the files' line endings.
+        var (exitCode, output) = await DotnetCli.RunAsync("git", ["-c", "core.safecrlf=false", "diff", "--no-index", "--no-color", "--no-ext-diff", "--", before, after], TimeSpan.FromMinutes(1), cancellationToken);
+        return exitCode is 0 or 1 ? output.Trim() : throw new McpException($"git diff failed: {output.Trim()}");
     }
 
     // ponytail: a long diff is cut; read the files if all of it matters.

@@ -75,7 +75,7 @@ public sealed class PackageInfoTool(NuGetService nuget) : IMcpTool
             nearest.Values.OfType<NuGetFramework>().Distinct().ToDictionary(
                 framework => framework.GetShortFolderName(),
                 framework => (IReadOnlyList<string>)[.. groups.First(group => group.TargetFramework.Equals(framework)).Packages
-                    .Select(dependency => $"{dependency.Id} {dependency.VersionRange.PrettyPrint()}")]),
+                    .Select(NuGetService.Describe)]),
             [.. versions
                 .Where(candidate => candidate.IsListed && (prerelease || !candidate.Identity.Version.IsPrerelease))
                 .Select(candidate => candidate.Identity.Version)

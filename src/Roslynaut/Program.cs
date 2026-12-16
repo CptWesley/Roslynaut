@@ -220,6 +220,7 @@ public static class Program
             .AddSingleton<IMcpTool, PackageSearchTool>()
             .AddSingleton<IMcpTool, PackageInfoTool>()
             .AddSingleton<IMcpTool, PackageAssemblyTool>()
+            .AddSingleton<IMcpTool, PackageDiffTool>()
             .AddSingleton<IMcpTool, PackageUpgradeCheckTool>()
             .AddSingleton<IMcpTool, PackageWhyTool>()
             .AddSingleton<IMcpTool, PackageContentsTool>()

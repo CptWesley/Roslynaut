@@ -75,7 +75,7 @@ public sealed class DiagnosticsTool(WorkspaceService workspace, ResultCache cach
         var references = new List<AnalyzerReference>();
         foreach (var package in packages)
         {
-            var (id, version) = package.Split('@', 2) is [var name, var number] ? (name.Trim(), number.Trim()) : (package.Trim(), null);
+            var (id, version) = NuGetService.Parse(package);
             var directory = await nuget.DownloadAsync(projectPath, await nuget.ResolveAsync(projectPath, id, version, cancellationToken), cancellationToken);
             var files = AnalyzerFilesOf(directory);
             if (files.Count == 0)

@@ -44,7 +44,7 @@ public class NuGetTests
               <PropertyGroup><TargetFramework>net10.0</TargetFramework><PackageLicenseExpression>MIT</PackageLicenseExpression></PropertyGroup>
             </Project>
             """);
-        Write("base/Base.cs", "namespace Sample;\npublic static class Base { }\n");
+        Write("base/Base.cs", "namespace Sample;\npublic abstract class Base { }\npublic sealed class Name : Base { public string Text = \"\"; }\n");
         await PackAsync(@base, "1.0.0");
 
         // The lib asks for a version of the base that does not exist, so restore resolves the next one with a warning.
@@ -74,11 +74,11 @@ public class NuGetTests
         Write($"lib/{Id}.props", "<Project />");
         Write("lib/Sample.Analyzer.dll", "Not an assembly: only listed.");
 
-        // Version 2 removes Old and makes Hello obsolete.
+        // Version 2 removes Old, makes Hello obsolete, and changes what Describe does and what Repeat takes.
         foreach (var (version, members) in new[]
         {
-            ("1.0.0", "public static string Hello() => \"Hello\"; public static string Old() => \"Old\";"),
-            ("2.0.0", "[System.Obsolete(\"Use Hi.\")] public static string Hello() => \"Hello\"; public static string Hi() => \"Hi\";"),
+            ("1.0.0", "public static string Hello() => \"Hello\"; public static string Old() => \"Old\"; public static string Describe(Base value) => value is Name name ? name.Text : \"?\"; public static string Repeat(string text) => text + text;"),
+            ("2.0.0", "[System.Obsolete(\"Use Hi.\")] public static string Hello() => \"Hello\"; public static string Hi() => \"Hi\"; public static string Describe(Base value) => value is Name name ? name.Text.Trim() : \"?\"; public static string Repeat(string text, string separator) => text + separator + text;"),
         })
         {
             Write("lib/Greeter.cs", $"namespace Sample;\n/// <summary>Greets.</summary>\npublic static class Greeter {{ {members} }}\n");
@@ -148,6 +148,75 @@ public class NuGetTests
         // Packing leaves the PDB out, and no symbol server has it.
         package.Symbols.Should().ContainSingle().Which.Should().Match<AssemblySymbols>(symbols =>
             symbols.Path == package.Assemblies[0].Paths[0] && symbols.Deterministic && symbols.Pdb == null && symbols.SourceLink == null);
+    }
+
+    // The app references version 1. Base's types come from the package the lib depends on: pattern matching on Name only shows when ILSpy has them.
+    [Test]
+    public async Task Decompile_OfAVersionThatIsNotReferenced_KnowsTheTypesOfItsDependencies()
+    {
+        using var assemblies = new AssemblyLoader();
+        var code = await nuget.CodeOfAsync(app, Id, "2.0.0", [NuGetFramework.Parse("net48"), Net10], CancellationToken.None);
+        var found = DecompileTool.AssembliesWith(assemblies, code, "Greeter.Describe");
+        var dependencies = await nuget.DependencyAssembliesAsync(app, code, CancellationToken.None);
+
+        (code.Target, code.Framework).Should().Be((Net10, Net10));
+        dependencies.Keys.Should().Equal(BaseId);
+        DecompileTool.DecompilePackage(found, "Greeter.Describe", dependencies, [null], lowered: false, cache: null).Should().ContainSingle()
+            .Which.Code.Should().Contain("value is Name name").And.Contain("name.Text.Trim()");
+        DecompileTool.AssembliesWith(assemblies, code, "Greeter.Old").Should().BeEmpty();
+        DecompileTool.NotFound("Greeter.Old", code).Message.Should().Be(
+            $"No type or member matches Greeter.Old in {Id} 2.0.0 (net10.0: {Id}.dll). It depends on {BaseId} (>= 0.9.0), which may have it.");
+    }
+
+    [Test]
+    public async Task CodeOf_WithoutAssembliesForTheFramework_NamesThoseItHas()
+    {
+        await FluentActions.Awaiting(() => nuget.CodeOfAsync(app, Id, "1.0.0", [NuGetFramework.Parse("net8.0")], CancellationToken.None))
+            .Should().ThrowAsync<ModelContextProtocol.McpException>().WithMessage($"{Id} 1.0.0 has no assemblies with code for net8.0, only for net10.0: pass one as targetFramework.");
+    }
+
+    [TestCase("Greeter.Describe", MemberChange.Changed, "Text.Trim()")]
+    [TestCase("Greeter.Repeat", MemberChange.Changed, "Repeat(string text, string separator)")]
+    [TestCase("Greeter.Hi", MemberChange.Added, "return \"Hi\";")]
+    [TestCase("Greeter.Old", MemberChange.Removed, "return \"Old\";")]
+    [TestCase("Greeter", MemberChange.Changed, "Old()")]
+    [TestCase("Greeter.Describe", MemberChange.Same, null, "2.0.0")]
+    public async Task Diff_OfAMember_BetweenVersions(string name, MemberChange change, string? text, string from = "1.0.0")
+    {
+        using var assemblies = new AssemblyLoader();
+
+        // Without to, the latest.
+        var diff = await PackageDiffTool.DiffAsync(nuget, assemblies, new PdbService(), app, Id, from, null, name, [Net10], null, CancellationToken.None);
+
+        (diff.From.Version, diff.To.Version, diff.To.Framework).Should().Be((from, "2.0.0", "net10.0"));
+        diff.To.Dependencies.Should().Equal($"{BaseId} (>= 0.9.0)");
+        var member = diff.Members.Should().ContainSingle().Subject;
+        member.Change.Should().Be(change);
+        if (text is null)
+            member.Diff.Should().BeNull();
+        else
+            member.Diff.Should().Contain(text);
+        if (change == MemberChange.Changed)
+            member.Diff.Should().StartWith("@@").And.Contain("\n-").And.Contain("\n+").And.NotContain("warning:");
+    }
+
+    [Test]
+    public async Task Diff_OfANameInNeitherVersion_Fails()
+    {
+        using var assemblies = new AssemblyLoader();
+
+        await FluentActions.Awaiting(() => PackageDiffTool.DiffAsync(nuget, assemblies, new PdbService(), app, Id, "1.0.0", "2.0.0", "Greeter.Nope", [Net10], null, CancellationToken.None))
+            .Should().ThrowAsync<ModelContextProtocol.McpException>().WithMessage("No type or member matches Greeter.Nope in *");
+    }
+
+    // Overloads pair by signature; one left over on each side is the same method with another signature, more are not.
+    [Test]
+    public void Diff_PairsOverloads()
+    {
+        static DecompiledMember Member(string parameters) => new($"System.Void N.T::M({parameters})", "");
+
+        PackageDiffTool.Pair([Member("A"), Member("B")], [Member("A"), Member("C")]).Should().Equal((Member("A"), Member("A")), (Member("B"), Member("C")));
+        PackageDiffTool.Pair([Member("A"), Member("B")], [Member("C")]).Should().Equal((null, Member("C")), (Member("A"), null), (Member("B"), null));
     }
 
     [Test]

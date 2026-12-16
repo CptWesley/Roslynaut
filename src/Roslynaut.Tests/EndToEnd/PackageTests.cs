@@ -101,6 +101,39 @@ public class PackageTests : EndToEndTest
             [new AssemblySymbols(Sample.GreetingsAssembly, "embedded", true, null, 3, 3)]));
     }
 
+    // The app uses 1.0.0.
+    [Test]
+    public async Task Decompile_OfAnotherVersionOfAPackage()
+    {
+        var hi = await Server.CallAsync<PagedResult<DecompiledMember>>("decompile", new()
+        {
+            ["projectPath"] = Sample.AppProject, ["package"] = $"{Greetings}@2.0.0", ["name"] = "Greeter.Hi",
+        });
+
+        hi.Items.Should().ContainSingle().Which.Code.Should().Contain("return \"Hi, \" + name + \"!\";");
+        (await Server.CallFailingAsync("decompile", new() { ["projectPath"] = Sample.AppProject, ["package"] = $"{Greetings}@1.0.0", ["name"] = "Greeter.Hi" }))
+            .Should().Be($"An error occurred invoking 'decompile': No type or member matches Greeter.Hi in {Greetings} 1.0.0 (net10.0: {Greetings}.dll). "
+                + $"It depends on {Base} (>= 1.0.0), which may have it.");
+        (await Server.CallFailingAsync("decompile", new() { ["package"] = Greetings, ["name"] = "Greeter.Hi" }))
+            .Should().Be("An error occurred invoking 'decompile': Pass projectPath and name with package, and no assemblyPath or symbol.");
+    }
+
+    [Test]
+    public async Task PackageDiff_OfAMember_BetweenTwoVersions()
+    {
+        var diff = await Server.CallAsync<PackageDiff>("package_diff", new()
+        {
+            ["projectPath"] = Sample.AppProject, ["id"] = Greetings, ["from"] = "1.0.0", ["to"] = "2.0.0", ["name"] = "Greeter.Hello",
+        });
+
+        diff.Should().BeEquivalentTo(
+            new PackageDiff(Greetings, new("1.0.0", "net10.0", [$"{Base} (>= 1.0.0)"]), new("2.0.0", "net10.0", [$"{Base} (>= 1.0.0)"]), []),
+            options => options.Excluding(result => result.Members));
+        var hello = diff.Members.Should().ContainSingle().Subject;
+        (hello.Member, hello.Change).Should().Be(("System.String Roslynaut.E2E.Greetings.Greeter::Hello(System.String)", MemberChange.Changed));
+        hello.Diff!.Split('\n').Where(line => line[0] is '+' or '-').Select(line => line.TrimEnd()).Should().Equal("+using System;", "+", "+[Obsolete(\"Use Hi.\")]");
+    }
+
     [Test]
     public async Task PackageContents_ListsFiles_AndWhatReachesTheBuild()
     {
