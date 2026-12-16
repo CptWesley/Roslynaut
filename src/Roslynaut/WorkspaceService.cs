@@ -702,9 +702,10 @@ public sealed class WorkspaceService
         // which is elsewhere: an assembly of the project's file name in its output directories is the project too.
         // ponytail: navigation from the referencing project then sees the code as loaded for the other framework; only what compiles it
         // (AsBuiltAsync) gets the right one. A project per framework in the solution would do so everywhere, and list its code as often.
+        // MSBuild's defaults are bin\ and obj\, on Linux and macOS too, where a backslash is part of a name.
         var outputDirectories = projects.Select(project => (project.Id, Name: project.Result.GetProperty("TargetFileName"), Directories: new[] { "BaseOutputPath", "BaseIntermediateOutputPath" }
                 .Select(project.Result.GetProperty).Where(directory => !string.IsNullOrEmpty(directory))
-                .Select(directory => Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory!, Path.GetDirectoryName(project.Result.ProjectFilePath)!))).ToList()))
+                .Select(directory => Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory!.Replace('\\', Path.DirectorySeparatorChar), Path.GetDirectoryName(project.Result.ProjectFilePath)!))).ToList()))
             .Where(project => !string.IsNullOrEmpty(project.Name))
             .ToList();
         ProjectId? ProjectWithOutput(string file) => outputs.TryGetValue(file, out var id) ? id
