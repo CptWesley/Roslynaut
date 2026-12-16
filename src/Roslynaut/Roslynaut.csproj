@@ -10,7 +10,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>roslynaut</ToolCommandName>
     <RollForward>Major</RollForward>
-    <Version>0.4.2</Version>
+    <Version>0.5.0</Version>
     <PackageReleaseNotes>
 - Loading a solution builds a project once more, on its own, when its design-time build throws while the projects build in parallel, as Buildalyzer now and then does. The whole load failed, and the tool call with it.
 - A tool that fails with an AggregateException holding one exception, as parallel code throws, reports that exception's type and message. It reported "AggregateException: One or more errors occurred." with the cause in parentheses.
