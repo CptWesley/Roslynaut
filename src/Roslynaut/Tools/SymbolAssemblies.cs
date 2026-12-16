@@ -25,7 +25,7 @@ internal static class SymbolAssemblies
             if (solution.GetProject(assembly, cancellationToken) is { } project)
             {
                 if (IdsOf(group) is { Count: > 0 } ids)
-                    Add(await assemblies.CompileAsync((await project.GetCompilationAsync(cancellationToken))!, optimize), ids);
+                    Add(await assemblies.CompileAsync(await WorkspaceService.CompilationAsBuiltAsync(project, cancellationToken), optimize), ids);
                 continue;
             }
 

@@ -119,7 +119,7 @@ public sealed class SymbolAsmTool(WorkspaceService workspace, AssemblyLoader ass
             || solution.GetProject(method.ContainingAssembly, cancellationToken) is not { } project)
             throw new McpException($"The workload '{path}' must be one method of the solution, without parameters or type parameters, such as a test.");
 
-        var compiled = await assemblies.CompileAsync((await project.GetCompilationAsync(cancellationToken))!, optimize: true);
+        var compiled = await assemblies.CompileAsync(await WorkspaceService.CompilationAsBuiltAsync(project, cancellationToken), optimize: true);
         lock (compiled.Module)
             return (compiled, IlDisassembler.FindMembers(compiled.Module, [method.GetDocumentationCommentId()!]).OfType<MethodDefinition>().Single().MetadataToken.ToInt32());
     }

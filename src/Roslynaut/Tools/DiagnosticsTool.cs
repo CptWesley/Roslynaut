@@ -219,6 +219,10 @@ public sealed class DiagnosticsTool(WorkspaceService workspace, ResultCache cach
     /// </param>
     internal static async Task<List<Diagnostic>> GetAsync(Project project, Document? document, bool analyzers, CancellationToken cancellationToken, bool allRules = false)
     {
+        project = await WorkspaceService.AsBuiltAsync(project);
+        if (document is not null)
+            document = project.GetDocument(document.Id) ?? await project.GetSourceGeneratedDocumentAsync(document.Id, cancellationToken) ?? document;
+
         var compilation = (await project.GetCompilationAsync(cancellationToken))!;
         var model = document is null ? null : (await document.GetSemanticModelAsync(cancellationToken))!;
         var diagnostics = (model?.GetDiagnostics(cancellationToken: cancellationToken) ?? compilation.GetDiagnostics(cancellationToken)).ToList();

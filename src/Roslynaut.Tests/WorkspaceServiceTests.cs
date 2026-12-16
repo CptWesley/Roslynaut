@@ -87,6 +87,164 @@ public class WorkspaceServiceTests
 }
 
 [NonParallelizable]
+public class OtherFrameworkTests
+{
+    private DirectoryInfo _directory = null!;
+    private Solution _solution = null!;
+
+    // Lib loads for net10.0, its first framework, while Old compiles against its output for netstandard2.0, which has other code.
+    [OneTimeSetUp]
+    public async Task Load()
+    {
+        _directory = Directory.CreateTempSubdirectory("roslynaut-frameworks-");
+        void Write(string path, string text)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(_directory.FullName, path))!);
+            File.WriteAllText(Path.Combine(_directory.FullName, path), text);
+        }
+
+        Write("Lib/Lib.csproj", """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;netstandard2.0</TargetFrameworks></PropertyGroup></Project>""");
+        Write("Lib/Guard.cs", """
+            public static class Guard
+            {
+                public static string NotNull(string value) => value;
+            #if NET
+                public static int Modern() => 1;
+            #else
+                public static int Legacy() => 1;
+            #endif
+            }
+            """);
+        Write("Lib/Extra.cs", "public static class Extra { public static int Value => 1; }");
+        Write("Old/Old.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>netstandard2.0</TargetFramework></PropertyGroup>
+              <ItemGroup><ProjectReference Include="../Lib/Lib.csproj" /></ItemGroup>
+            </Project>
+            """);
+        Write("Old/Uses.cs", "public static class Uses { public static string Run(string value) => Guard.NotNull(value) + Guard.Legacy() + Extra.Value; }");
+        Write("App/App.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+              <ItemGroup><ProjectReference Include="../Lib/Lib.csproj" /><ProjectReference Include="../Old/Old.csproj" /></ItemGroup>
+            </Project>
+            """);
+        Write("App/Program.cs", "public static class Program { public static string Run() => Uses.Run(Guard.NotNull(\"a\")) + Guard.Modern(); }");
+
+        _solution = (await new WorkspaceService().GetAsync(Path.Combine(_directory.FullName, "App", "App.csproj"))).Solution;
+    }
+
+    [OneTimeTearDown]
+    public void Delete() => _directory.Delete(recursive: true);
+
+    private Project Project(string name) => _solution.Projects.Single(project => project.Name == name);
+
+    private DocumentId DocumentOf(string name) => _solution.Projects.SelectMany(project => project.Documents).Single(document => document.Name == name).Id;
+
+    private static async Task<string[]> ErrorsAsync(Solution solution) =>
+    [
+        .. (await Roslynaut.Tools.DiagnosticsTool.CollectAsync(solution, null, DiagnosticSeverity.Error, analyzers: false, new Dictionary<string, IReadOnlyList<string>>(),
+            new Dictionary<string, System.Collections.Concurrent.ConcurrentQueue<Diagnostic>>(), CancellationToken.None)).Select(entry => $"{entry.Id} {entry.Message}"),
+    ];
+
+    [Test]
+    public async Task Diagnostics_CompileAgainstTheFrameworkTheBuildReferences()
+    {
+        (await ErrorsAsync(_solution)).Should().BeEmpty();
+        _solution.Projects.Select(project => project.Name).Should().BeEquivalentTo("App", "Lib", "Old");
+    }
+
+    [Test]
+    public async Task Diagnostics_SeeEditsOfTheOtherFramework()
+    {
+        var removed = _solution.RemoveDocument(DocumentOf("Extra.cs"));
+        (await ErrorsAsync(removed)).Should().Equal("CS0103 The name 'Extra' does not exist in the current context");
+
+        var moved = removed.AddDocument(DocumentId.CreateNewId(Project("Lib").Id), "Moved.cs", "public static class Extra { public static int Value => 1; }",
+            filePath: Path.Combine(_directory.FullName, "Lib", "Moved.cs"));
+        (await ErrorsAsync(moved)).Should().BeEmpty();
+
+        var renamed = _solution.WithDocumentText(DocumentOf("Guard.cs"), Microsoft.CodeAnalysis.Text.SourceText.From(
+            (await _solution.GetDocument(DocumentOf("Guard.cs"))!.GetTextAsync()).ToString().Replace("Legacy", "Renamed")));
+        (await ErrorsAsync(renamed)).Should().Equal("CS0117 'Guard' does not contain a definition for 'Legacy'");
+    }
+
+    // Against Lib as loaded, the compiler reports nothing here: the reference that does not fit hides it.
+    [Test]
+    public async Task DiagnosticsOfAFile_AreInTheSolutionsDocument()
+    {
+        var solution = _solution.WithDocumentText(DocumentOf("Uses.cs"), Microsoft.CodeAnalysis.Text.SourceText.From("public static class Uses { public static string Run(string value) => value + Guard.Modern(); }"));
+        var document = solution.GetDocument(DocumentOf("Uses.cs"))!;
+
+        var error = (await Roslynaut.Tools.DiagnosticsTool.GetAsync(document.Project, document, analyzers: false, CancellationToken.None))
+            .Should().ContainSingle(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Subject;
+
+        error.Id.Should().Be("CS0117");
+        // Code fixes find the document by the tree.
+        solution.GetDocument(error.Location.SourceTree)?.Id.Should().Be(document.Id);
+    }
+
+    [Test]
+    public async Task AProjectThatReferencesAnotherFramework_IsEmitted()
+    {
+        using var assemblies = new AssemblyLoader();
+        var symbols = await Roslynaut.Tools.SymbolTree.ResolveAsync(_solution, "Uses.Run", CancellationToken.None);
+
+        var found = await Roslynaut.Tools.SymbolAssemblies.FindAsync(_solution, assemblies, symbols, null, optimize: false, CancellationToken.None);
+
+        found.Should().ContainSingle().Which.Assembly.Module.Assembly.Name.Name.Should().Be("Old");
+    }
+
+    // A file that only the other framework compiles is in no project of the solution.
+    [Test]
+    public async Task AnEditOfAFileOfTheOtherFrameworkAlone_Reloads()
+    {
+        var directory = Directory.CreateTempSubdirectory("roslynaut-other-file-");
+        try
+        {
+            void Write(string path, string text)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(directory.FullName, path))!);
+                File.WriteAllText(Path.Combine(directory.FullName, path), text);
+            }
+
+            Write("Lib/Lib.csproj", """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFrameworks>net10.0;netstandard2.0</TargetFrameworks></PropertyGroup>
+                  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'"><Compile Remove="Legacy.cs" /></ItemGroup>
+                </Project>
+                """);
+            Write("Lib/Legacy.cs", "public static class Legacy { public static int Value => 1; }");
+            Write("Old/Old.csproj", """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFramework>netstandard2.0</TargetFramework></PropertyGroup>
+                  <ItemGroup><ProjectReference Include="../Lib/Lib.csproj" /></ItemGroup>
+                </Project>
+                """);
+            Write("Old/Uses.cs", "public static class Uses { public static int Run() => Legacy.Value; }");
+            var workspace = new WorkspaceService();
+            async Task<string[]> LoadedErrorsAsync() => await ErrorsAsync((await workspace.GetAsync(Path.Combine(directory.FullName, "Old", "Old.csproj"))).Solution);
+
+            (await LoadedErrorsAsync()).Should().BeEmpty();
+            Write("Lib/Legacy.cs", "public static class Legacy { public static int Renamed => 1; }");
+
+            string[] errors = [];
+            for (var attempt = 0; attempt < 50 && errors.Length == 0; attempt++)
+            {
+                await Task.Delay(100);
+                errors = await LoadedErrorsAsync();
+            }
+
+            errors.Should().Equal("CS0117 'Legacy' does not contain a definition for 'Value'");
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+}
+
+[NonParallelizable]
 public class WorkspaceLoadErrorTests
 {
     // A project whose design-time build fails before the compiler loads with no sources; its errors say why.

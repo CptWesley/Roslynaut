@@ -44,12 +44,12 @@ public sealed class TypeLayoutTool(WorkspaceService workspace, AssemblyLoader as
     private static async Task<Compilation?> ProjectOfAsync(Solution solution, IAssemblySymbol assembly, CancellationToken cancellationToken)
     {
         if (solution.GetProject(assembly, cancellationToken) is { } project)
-            return await project.GetCompilationAsync(cancellationToken);
+            return await WorkspaceService.CompilationAsBuiltAsync(project, cancellationToken);
 
         foreach (var referencing in solution.Projects)
         {
             if (await referencing.GetCompilationAsync(cancellationToken) is { } compilation && compilation.GetMetadataReference(assembly) is not null)
-                return compilation;
+                return await WorkspaceService.CompilationAsBuiltAsync(referencing, cancellationToken);
         }
 
         return null;

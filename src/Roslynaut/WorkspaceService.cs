@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.IO.Enumeration;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Buildalyzer;
 using Buildalyzer.Environment;
@@ -397,7 +398,8 @@ public sealed class WorkspaceService
 
                 // ponytail: any project or build file change reloads everything; reload only the affected projects if that gets slow.
                 // A rebuilt analyzer or generator, such as one of the solution's projects, runs after a reload, with a new loader.
-                if (changes.Keys.Any(file => IsBuildFile(file) || _analyzers.Contains(file)) || changes.Any(change => change.Value && OnlyMsBuildPlaces(_loaded, change.Key, changes)))
+                // A file only another framework of a project compiles is in no project of the solution that could take the change.
+                if (changes.Keys.Any(file => IsBuildFile(file) || _analyzers.Contains(file) || OtherFrameworksOf(_loaded.Solution)?.Files.Contains(file) == true) || changes.Any(change => change.Value && OnlyMsBuildPlaces(_loaded, change.Key, changes)))
                     return Reload();
 
                 if (changes.Count == 0)
@@ -692,13 +694,14 @@ public sealed class WorkspaceService
         var outputs = new Dictionary<string, ProjectId>(StringComparer.OrdinalIgnoreCase);
         foreach (var (result, id) in projects)
         {
-            foreach (var output in new[] { result.GetProperty("TargetRefPath"), result.GetProperty("TargetPath") }.Where(output => !string.IsNullOrEmpty(output)))
+            foreach (var output in OutputsOf(result))
                 outputs.TryAdd(output, id);
         }
 
         // A project for several frameworks loads for one, and a project that references it gets the output for the nearest to its own framework,
         // which is elsewhere: an assembly of the project's file name in its output directories is the project too.
-        // ponytail: the referencing project then sees the code as loaded for the other framework; load it for the nearest framework if that matters.
+        // ponytail: navigation from the referencing project then sees the code as loaded for the other framework; only what compiles it
+        // (AsBuiltAsync) gets the right one. A project per framework in the solution would do so everywhere, and list its code as often.
         var outputDirectories = projects.Select(project => (project.Id, Name: project.Result.GetProperty("TargetFileName"), Directories: new[] { "BaseOutputPath", "BaseIntermediateOutputPath" }
                 .Select(project.Result.GetProperty).Where(directory => !string.IsNullOrEmpty(directory))
                 .Select(directory => Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory!, Path.GetDirectoryName(project.Result.ProjectFilePath)!))).ToList()))
@@ -707,6 +710,39 @@ public sealed class WorkspaceService
         ProjectId? ProjectWithOutput(string file) => outputs.TryGetValue(file, out var id) ? id
             : outputDirectories.FirstOrDefault(project => project.Name!.Equals(Path.GetFileName(file), StringComparison.OrdinalIgnoreCase)
                 && project.Directories.Any(directory => IsUnder(file, directory))).Id;
+
+        // Those other frameworks, with the ones that they reference in turn.
+        var others = new List<(IAnalyzerResult Result, ProjectId Id, ProjectId Main)>();
+        var otherOutputs = new Dictionary<string, (ProjectId Id, ProjectId Main)>(StringComparer.OrdinalIgnoreCase);
+        var loadedResults = projects.ToDictionary(project => project.Id, project => project.Result);
+        var tried = new HashSet<(ProjectId Main, string Framework)>();
+        for (var referencing = results; referencing.Count > 0;)
+        {
+            var missing = referencing.SelectMany(ReferencesOf).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(file => !outputs.ContainsKey(file))
+                .Select(file => (Main: ProjectWithOutput(file), File: file))
+                .Where(output => output.Main is not null)
+                .Select(output => (Main: output.Main!, Framework: OtherFrameworkOf(loadedResults[output.Main!], output.File)))
+                .Where(output => output.Framework is not null && tried.Add((output.Main, output.Framework)))
+                .ToLookup(output => loadedResults[output.Main].ProjectFilePath, StringComparer.OrdinalIgnoreCase);
+            var built = BuildAll([.. missing.Select(project => project.Key)], project => manager.GetProject(IOPath.Parse(project)) is { } analyzer
+                ? missing[project].Select(output => (output.Main, Result: analyzer.Build(output.Framework!, EnvironmentOf(analyzer, options)).FirstOrDefault())).ToList()
+                : []);
+
+            // One that does not build keeps the framework that loaded.
+            referencing = [];
+            foreach (var (main, result) in built.SelectMany(project => project.Build))
+            {
+                if (result is not { CompilerArguments.Length: > 0 })
+                    continue;
+
+                var id = ProjectId.CreateNewId($"{result.ProjectFilePath} ({result.TargetFramework})");
+                others.Add((result, id, main));
+                referencing.Add(result);
+                foreach (var output in OutputsOf(result))
+                    otherOutputs.TryAdd(output, (id, main));
+            }
+        }
 
         var workspace = new SettableWorkspace();
         // A new loader per load picks up rebuilt generators after a reload.
@@ -726,7 +762,89 @@ public sealed class WorkspaceService
         var warnings = projects.ToDictionary(project => project.Result.ProjectFilePath, _ => new ConcurrentQueue<Diagnostic>(), StringComparer.OrdinalIgnoreCase);
         workspace.Set(projects.Aggregate(workspace.CurrentSolution, (solution, project) =>
             solution.AddProject(ProjectOf(project.Result, project.Id, ProjectWithOutput, loader, Reference, warnings[project.Result.ProjectFilePath]))));
+        if (others.Count > 0)
+        {
+            workspace.OtherFrameworks = new(
+                [
+                    .. others.Select(other => new OtherFramework(
+                        // Its warnings are those of the project as it loaded.
+                        ProjectOf(other.Result, other.Id, file => otherOutputs.TryGetValue(file, out var output) ? output.Id : ProjectWithOutput(file), loader, Reference, new()),
+                        other.Main,
+                        workspace.CurrentSolution.GetProject(other.Main)!.Documents.Select(document => document.FilePath!).ToHashSet(StringComparer.OrdinalIgnoreCase))),
+                ],
+                projects.SelectMany(project => ReferencesOf(project.Result).Where(otherOutputs.ContainsKey)
+                        .Select(file => (Key: (project.Id, otherOutputs[file].Main), Other: otherOutputs[file].Id)))
+                    .DistinctBy(reference => reference.Key)
+                    .ToDictionary(reference => reference.Key, reference => reference.Other));
+        }
+
         return new(workspace.CurrentSolution, results, errors, warnings);
+    }
+
+    /// <summary>What a project builds that other projects reference: its reference assembly, if it has one, and the assembly itself.</summary>
+    private static IEnumerable<string> OutputsOf(IAnalyzerResult result) =>
+        new[] { result.GetProperty("TargetRefPath"), result.GetProperty("TargetPath") }.Where(output => !string.IsNullOrEmpty(output))!;
+
+    /// <summary>The framework that an output of a project is built for, by the directory it is in, if that is another than the project loaded for.</summary>
+    private static string? OtherFrameworkOf(IAnalyzerResult result, string output)
+    {
+        var frameworks = result.GetProperty("TargetFrameworks")?.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? [];
+        var framework = output.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Reverse()
+            .Select(directory => frameworks.FirstOrDefault(framework => framework.Equals(directory, StringComparison.OrdinalIgnoreCase)))
+            .FirstOrDefault(framework => framework is not null);
+        return string.Equals(framework, result.TargetFramework, StringComparison.OrdinalIgnoreCase) ? null : framework;
+    }
+
+    private static OtherFrameworks? OtherFrameworksOf(Solution solution) => (solution.Workspace as SettableWorkspace)?.OtherFrameworks;
+
+    private static readonly ConditionalWeakTable<Solution, Task<Solution>> AsBuilt = new();
+
+    /// <summary>
+    /// The project with the references its build has: to a project for several frameworks as built for the one nearest to its own, where the
+    /// solution has it as loaded for another. For what compiles a project: a reference to the wrong framework gives a false error (CS1705), and
+    /// keeps the compiler from reporting what is wrong with the code that uses it. The project's documents stay the solution's; the solution
+    /// around it has those other projects added.
+    /// </summary>
+    internal static async Task<Project> AsBuiltAsync(Project project)
+    {
+        var solution = project.Solution;
+        if (OtherFrameworksOf(solution) is not { } others || solution.ContainsProject(others.Projects[0].Info.Id))
+            return project;
+
+        return (await AsBuilt.GetValue(solution, key => AsBuiltAsync(key, others))).GetProject(project.Id)!;
+    }
+
+    /// <summary>The compilation of a project with the references its build has, see <see cref="AsBuiltAsync(Project)"/>.</summary>
+    internal static async Task<Compilation> CompilationAsBuiltAsync(Project project, CancellationToken cancellationToken) =>
+        (await (await AsBuiltAsync(project)).GetCompilationAsync(cancellationToken))!;
+
+    // ponytail: parses the other frameworks' files again for every snapshot; keep their syntax trees by text if that gets slow.
+    private static async Task<Solution> AsBuiltAsync(Solution solution, OtherFrameworks others)
+    {
+        var built = solution;
+        foreach (var (info, main, mainFiles) in others.Projects)
+        {
+            // The files it shares with the project as loaded, as they are now: edited, removed or added since.
+            var current = (solution.GetProject(main)?.Documents ?? []).Where(document => document.FilePath is not null)
+                .DistinctBy(document => document.FilePath, StringComparer.OrdinalIgnoreCase).ToDictionary(document => document.FilePath!, StringComparer.OrdinalIgnoreCase);
+            var documents = new List<DocumentInfo>();
+            foreach (var document in info.Documents.Where(document => current.ContainsKey(document.FilePath!) || !mainFiles.Contains(document.FilePath!)))
+                documents.Add(current.TryGetValue(document.FilePath!, out var shared) ? document.WithTextLoader(await LoaderOfAsync(shared)) : document);
+            foreach (var added in current.Values.Where(document => !mainFiles.Contains(document.FilePath!)))
+                documents.Add(DocumentInfo.Create(DocumentId.CreateNewId(info.Id), added.Name, added.Folders, loader: await LoaderOfAsync(added), filePath: added.FilePath));
+            built = built.AddProject(info.WithDocuments(documents));
+        }
+
+        foreach (var project in solution.Projects.Where(project => project.ProjectReferences.Any(reference => others.References.ContainsKey((project.Id, reference.ProjectId)))))
+        {
+            built = built.WithProjectReferences(project.Id, project.ProjectReferences.Select(reference =>
+                others.References.TryGetValue((project.Id, reference.ProjectId), out var other) ? new ProjectReference(other, reference.Aliases, reference.EmbedInteropTypes) : reference));
+        }
+
+        return built;
+
+        static async Task<TextLoader> LoaderOfAsync(Document document) =>
+            TextLoader.From(TextAndVersion.Create(await document.GetTextAsync(), VersionStamp.Create(), document.FilePath));
     }
 
     /// <summary>
@@ -801,8 +919,7 @@ public sealed class WorkspaceService
             return project;
 
         var directory = Path.GetDirectoryName(result.ProjectFilePath)!;
-        CommandLineParser parser = language == LanguageNames.CSharp ? CSharpCommandLineParser.Default : VisualBasicCommandLineParser.Default;
-        var arguments = parser.Parse(result.CompilerArguments, directory, sdkDirectory: null, additionalReferenceDirectories: null);
+        var arguments = Parse(result);
         // An SDK newer than this server's compiler can pass options it does not know, such as /langversion:15.0, which it leaves out.
         foreach (var error in arguments.Errors.Where(error => error.Severity == DiagnosticSeverity.Error))
             warnings.Enqueue(Warning(error.Id, $"{error.GetMessage(System.Globalization.CultureInfo.InvariantCulture)} Roslynaut's compiler, version '{CompilerVersion}', reads the project without it."));
@@ -830,6 +947,18 @@ public sealed class WorkspaceService
             .WithAnalyzerReferences(arguments.AnalyzerReferences.Select(reference => Path.GetFullPath(reference.FilePath, directory)).Where(File.Exists)
                 .Select(file => AnalyzerReferenceTo(file, loader, warnings)))
             .WithDefaultNamespace(result.GetProperty("RootNamespace"));
+    }
+
+    /// <summary>The files a project's compiler command line references; none if it has no command line, or is of another language.</summary>
+    private static IEnumerable<string> ReferencesOf(IAnalyzerResult result) => LanguageOf(result.ProjectFilePath) is null || result.CompilerArguments.Length == 0
+        ? []
+        : Parse(result).MetadataReferences.Select(reference => Path.GetFullPath(reference.Reference, Path.GetDirectoryName(result.ProjectFilePath)!));
+
+    /// <summary>The compiler command line of a C# or Visual Basic project.</summary>
+    private static CommandLineArguments Parse(IAnalyzerResult result)
+    {
+        CommandLineParser parser = LanguageOf(result.ProjectFilePath) == LanguageNames.CSharp ? CSharpCommandLineParser.Default : VisualBasicCommandLineParser.Default;
+        return parser.Parse(result.CompilerArguments, Path.GetDirectoryName(result.ProjectFilePath)!, sdkDirectory: null, additionalReferenceDirectories: null);
     }
 
     /// <summary>
@@ -916,4 +1045,20 @@ internal sealed class SettableWorkspace() : Workspace(MefHostServices.DefaultHos
     public override bool CanApplyChange(ApplyChangesKind feature) => true;
 
     public void Set(Solution solution) => SetCurrentSolution(solution);
+
+    /// <summary>The projects as built for other frameworks than the solution has them for, where projects reference those; null if none do.</summary>
+    public OtherFrameworks? OtherFrameworks { get; set; }
 }
+
+/// <param name="References">The project of these that a project of the solution references, by its id and that of the project it references there.</param>
+internal sealed record OtherFrameworks(IReadOnlyList<OtherFramework> Projects, IReadOnlyDictionary<(ProjectId Project, ProjectId Reference), ProjectId> References)
+{
+    /// <summary>The files that only the other frameworks compile.</summary>
+    public IReadOnlySet<string> Files { get; } = Projects.SelectMany(project => project.Info.Documents.Select(document => document.FilePath!).Where(file => !project.MainFiles.Contains(file)))
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>A project as built for another framework than the solution has it for.</summary>
+/// <param name="Main">The project in the solution.</param>
+/// <param name="MainFiles">The files of that project when it loaded.</param>
+internal sealed record OtherFramework(ProjectInfo Info, ProjectId Main, IReadOnlySet<string> MainFiles);
