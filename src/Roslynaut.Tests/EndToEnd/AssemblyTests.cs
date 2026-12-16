@@ -222,7 +222,7 @@ public class AssemblyTests : EndToEndTest
         ], options => options.WithStrictOrdering());
         square.Fields.Where(field => field.Type is not null).Should().OnlyContain(field => field.DeclaringType == "Shapes.Rectangle").And.HaveCount(2);
         (await Server.CallFailingAsync("type_layout", new() { ["projectPath"] = Sample.Solution, ["symbol"] = "ShapeMath.TotalArea" }))
-            .Should().Be("An error occurred invoking 'type_layout': 'ShapeMath.TotalArea' is not a class or struct declared in the solution.");
+            .Should().Be("An error occurred invoking 'type_layout': 'ShapeMath.TotalArea' is not a class or struct of the solution or of an assembly it references.");
     }
 
     [Test]
