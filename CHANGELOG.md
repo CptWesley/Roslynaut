@@ -2,7 +2,7 @@
 
 Every release of the [Roslynaut](https://www.nuget.org/packages/Roslynaut/) package, newest first. The entry of the latest version is also its `PackageReleaseNotes` in `src/Roslynaut/Roslynaut.csproj`, which nuget.org shows.
 
-## 0.4.2 (unreleased)
+## 0.5.0 (unreleased)
 
 - Loading a solution builds a project once more, on its own, when its design-time build throws while the projects build in parallel, as Buildalyzer now and then does. The whole load failed, and the tool call with it.
 - A tool that fails with an AggregateException holding one exception, as parallel code throws, reports that exception's type and message. It reported "AggregateException: One or more errors occurred." with the cause in parentheses.
