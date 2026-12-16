@@ -224,9 +224,11 @@ public class TestRunnerTests : EndToEndTest
         var run = await Server.CallAsync<RunTestsTool.TestRun>("run_tests", new()
         {
             ["projectPath"] = Sample.TestsProject, ["configuration"] = "Release", ["arguments"] = new[] { "--filter", "Name=Square_Area_IsSideSquared" },
+            ["environment"] = new Dictionary<string, string> { ["ROSLYNAUT_TAG"] = "new code" }, ["testOutput"] = true,
         });
 
         (run.Succeeded, run.Total, run.Passed).Should().Be((true, 1, 1));
+        run.Outputs.Should().BeEmpty();
         File.Exists(Sample.In("tests", "Shapes.Tests", "bin", "Release", "net10.0", "Shapes.Tests.dll")).Should().BeTrue();
     }
 
@@ -237,6 +239,7 @@ public class TestRunnerTests : EndToEndTest
 
         (run.Succeeded, run.Total, run.Passed, run.Failed, run.Skipped, run.Output).Should().Be((false, 5, 3, 1, 1, null));
         run.BuildErrors.Should().BeEmpty();
+        run.SkippedTests.Should().Equal(new RunTestsTool.SkippedTest("Largest_PicksTheBiggest", "Not written yet"));
         var failure = run.Failures.Should().ContainSingle().Subject;
         (failure.Test, failure.Outcome).Should().Be(("Classify_UnitSquare_IsSmall", "Failed"));
         failure.Message.Should().Contain("Expected: \"small\"").And.Contain("But was:  \"medium\"");

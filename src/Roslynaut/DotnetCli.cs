@@ -31,13 +31,16 @@ internal static class DotnetCli
     /// <param name="workingDirectory">
     /// Where to run, such as the directory of the project or solution: dotnet reads global.json, which picks the SDK and the test runner, from there.
     /// </param>
+    /// <param name="environment">Environment variables to set besides the server's own.</param>
     public static Task<(int ExitCode, string Output)> RunAsync(
-        IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken, string? input = null, string? workingDirectory = null) =>
-        RunAsync(Executable, arguments, timeout, cancellationToken, input, workingDirectory);
+        IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken, string? input = null, string? workingDirectory = null,
+        IReadOnlyDictionary<string, string>? environment = null) =>
+        RunAsync(Executable, arguments, timeout, cancellationToken, input, workingDirectory, environment);
 
     /// <summary>Runs another executable, such as git, the same way.</summary>
     public static async Task<(int ExitCode, string Output)> RunAsync(
-        string executable, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken, string? input = null, string? workingDirectory = null)
+        string executable, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken, string? input = null, string? workingDirectory = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         var start = new ProcessStartInfo(executable)
         {
@@ -58,6 +61,8 @@ internal static class DotnetCli
         foreach (var argument in arguments)
             start.ArgumentList.Add(argument);
         ForgetParentSdk(start);
+        foreach (var (name, value) in environment ?? new Dictionary<string, string>())
+            start.Environment[name] = value;
 
         using var process = Start(start);
         if (input is not null)

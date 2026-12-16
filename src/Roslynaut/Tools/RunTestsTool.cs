@@ -9,15 +9,18 @@ namespace Roslynaut.Tools;
 
 public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService pdbs) : IMcpTool
 {
-    private const int MaxFailures = 50;
+    private const int MaxTests = 50;
+    private const int MaxOutputLength = 10_000;
     private static readonly XNamespace Trx = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010";
 
     public Delegate Handler => RunAsync;
 
     [McpServerTool(Name = "run_tests")]
-    [Description("Builds and runs tests with dotnet test, and returns the counts and the failures with their messages and stack traces (at most 50). "
+    [Description("Builds and runs tests with dotnet test, and returns the counts, the failures with their messages and stack traces, and the skipped "
+        + "and inconclusive tests with the reason (at most 50 each). "
         + "Works with VSTest and, where global.json opts into it, Microsoft.Testing.Platform. When the build fails, BuildErrors says why. Output is "
-        + "the end of the log when there is nothing else to go on. With coverage, also the lines of each source file that no test ran. With "
+        + "the end of the log when there is nothing else to go on. With testOutput, also what each test wrote, such as a throwaway test that "
+        + "prints how a library behaves. With coverage, also the lines of each source file that no test ran. With "
         + "hangTimeout, a test that hangs ends the run with a dump and the test host's threads; with repeat, the tests run several times, to tell "
         + "flaky ones; with mutate, Stryker.NET changes the code of those files and reports the changes no test noticed.")]
     private Task<TestRun> RunAsync(
@@ -36,15 +39,20 @@ public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService 
         [Description("C# source files to mutation test, of one project the test project references: Stryker.NET (installed on first use) changes "
             + "their code in small ways, such as > to >=, runs the tests against each change, and Mutation lists the changes that no test failed on. "
             + "VSTest projects; slow, minutes per file. Filter and the other options do not apply.")] string[]? mutate = null,
+        [Description("Also return what each test wrote, passed ones too, in Outputs: at most 50 tests, and the first 10,000 characters of each, so "
+            + "filter to the tests of interest. It is what the test framework records per test: for xUnit its ITestOutputHelper, not Console.")] bool testOutput = false,
+        [Description("Environment variables for the build and the tests, by name, besides the server's own.")] Dictionary<string, string>? environment = null,
+        [Description("Whether failures have their stack traces. Turn off for a shorter result when the messages say enough, as for snapshot mismatches.")] bool stackTraces = true,
         CancellationToken cancellationToken = default) =>
         mutate is { Length: > 0 }
             ? MutateAsync(projectPath, mutate, workspace, cancellationToken)
-            : RunTestsAsync(projectPath, filter, configuration, coverage, arguments, hangTimeout, repeat, workspace, pdbs, cancellationToken);
+            : RunTestsAsync(projectPath, filter, configuration, coverage, arguments, hangTimeout, repeat, workspace, pdbs, testOutput, environment, stackTraces, cancellationToken);
 
     /// <param name="workspace">Tells which test frameworks the projects use, for filters under Microsoft.Testing.Platform.</param>
     internal static async Task<TestRun> RunTestsAsync(
         string projectPath, string? filter = null, string configuration = "Debug", bool coverage = false, IReadOnlyList<string>? arguments = null,
-        int? hangTimeout = null, int repeat = 1, WorkspaceService? workspace = null, PdbService? pdbs = null, CancellationToken cancellationToken = default)
+        int? hangTimeout = null, int repeat = 1, WorkspaceService? workspace = null, PdbService? pdbs = null, bool testOutput = false,
+        IReadOnlyDictionary<string, string>? environment = null, bool stackTraces = true, CancellationToken cancellationToken = default)
     {
         var path = Path.GetFullPath(projectPath);
         if (!File.Exists(path))
@@ -55,13 +63,19 @@ public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService 
         var runs = new List<TestRun>();
         for (var i = 0; i < repeat; i++)
         {
-            var run = await RunOnceAsync(path, filter, configuration, coverage && i == 0, i == 0 ? arguments : [.. arguments ?? [], "--no-build"], hangTimeout, workspace, pdbs, cancellationToken);
+            var run = await RunOnceAsync(path, filter, configuration, coverage && i == 0, i == 0 ? arguments : [.. arguments ?? [], "--no-build"], hangTimeout, workspace, pdbs,
+                testOutput, environment, cancellationToken);
             runs.Add(run);
             if (run.BuildErrors.Count > 0 || run.Hang is not null)
                 break;
         }
 
-        return runs.Count == 1 ? runs[0] : Combine(runs);
+        var result = runs.Count == 1 ? runs[0] : Combine(runs);
+        return result with
+        {
+            Failures = stackTraces ? result.Failures : [.. result.Failures.Select(failure => failure with { StackTrace = null })],
+            Outputs = testOutput ? result.Outputs : null,
+        };
     }
 
     /// <summary>The runs of the same tests as one: counts summed, each distinct failure once, and per test how many runs it failed in.</summary>
@@ -75,7 +89,9 @@ public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService 
             Passed = runs.Sum(run => run.Passed),
             Failed = runs.Sum(run => run.Failed),
             Skipped = runs.Sum(run => run.Skipped),
-            Failures = [.. failures.DistinctBy(failure => (failure.Test, failure.Message)).Take(MaxFailures)],
+            Failures = [.. failures.DistinctBy(failure => (failure.Test, failure.Message)).Take(MaxTests)],
+            SkippedTests = [.. runs.SelectMany(run => run.SkippedTests).Distinct().Take(MaxTests)],
+            Outputs = [.. runs.SelectMany(run => run.Outputs ?? []).Distinct().Take(MaxTests)],
             Coverage = runs[0].Coverage,
             Runs = runs.Count,
             FailedRuns = [.. failures.GroupBy(failure => failure.Test).Select(test =>
@@ -85,7 +101,7 @@ public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService 
 
     private static async Task<TestRun> RunOnceAsync(
         string path, string? filter, string configuration, bool coverage, IReadOnlyList<string>? arguments, int? hangTimeout, WorkspaceService? workspace,
-        PdbService? pdbs, CancellationToken cancellationToken)
+        PdbService? pdbs, bool testOutput, IReadOnlyDictionary<string, string>? environment, CancellationToken cancellationToken)
     {
         var results = Directory.CreateTempSubdirectory("roslynaut-tests-");
         try
@@ -104,9 +120,12 @@ public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService 
                     command.AddRange(["--coverage", "--coverage-output-format", "cobertura"]);
                 if (hangTimeout is { } seconds)
                     command.AddRange(["--hangdump", "--hangdump-timeout", $"{seconds}s", "--hangdump-type", "Full"]);
+                // Else it leaves out the tests that passed.
+                if (testOutput)
+                    command.AddRange(["--output", "Detailed"]);
                 command.AddRange(arguments ?? []);
 
-                var (exitCode, output) = await DotnetCli.RunAsync(command, TimeSpan.FromMinutes(30), cancellationToken, workingDirectory: Path.GetDirectoryName(path));
+                var (exitCode, output) = await DotnetCli.RunAsync(command, TimeSpan.FromMinutes(30), cancellationToken, workingDirectory: Path.GetDirectoryName(path), environment: environment);
                 run = SummarizeConsole(exitCode, output);
                 log = output;
             }
@@ -122,7 +141,7 @@ public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService 
                     command.AddRange(["--blame-hang-timeout", $"{seconds}s", "--blame-hang-dump-type", "full"]);
                 command.AddRange(arguments ?? []);
 
-                var (exitCode, output) = await DotnetCli.RunAsync(command, TimeSpan.FromMinutes(30), cancellationToken, workingDirectory: Path.GetDirectoryName(path));
+                var (exitCode, output) = await DotnetCli.RunAsync(command, TimeSpan.FromMinutes(30), cancellationToken, workingDirectory: Path.GetDirectoryName(path), environment: environment);
                 run = Summarize(exitCode, output, [.. results.EnumerateFiles("*.trx", SearchOption.AllDirectories).Select(file => XDocument.Load(file.FullName))]);
                 log = output;
             }
@@ -200,8 +219,8 @@ public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService 
             var (exitCode, output) = await DotnetCli.RunAsync(stryker, command, TimeSpan.FromHours(2), cancellationToken, workingDirectory: Path.GetDirectoryName(path));
             var report = reports.EnumerateFiles("mutation-report.json", SearchOption.AllDirectories).FirstOrDefault();
             return report is null
-                ? new(false, 0, 0, 0, 0, [], [], BuildTool.Tail(output))
-                : new(exitCode == 0, 0, 0, 0, 0, [], [], null, Mutation: Mutations(File.ReadAllText(report.FullName)));
+                ? new(false, 0, 0, 0, 0, [], [], [], BuildTool.Tail(output))
+                : new(exitCode == 0, 0, 0, 0, 0, [], [], [], null, Mutation: Mutations(File.ReadAllText(report.FullName)));
         }
         finally
         {
@@ -332,8 +351,10 @@ public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService 
     private static partial Regex NameFilter();
 
     /// <summary>
-    /// The counts and failures from what Microsoft.Testing.Platform's dotnet test writes, which has no result files without an extension for them:
-    /// a "failed Name (12ms)" line per failure with its message and, after its "from" line, its stack trace; then the summary's counts.
+    /// The counts and tests from what Microsoft.Testing.Platform's dotnet test writes, which has no result files without an extension for them:
+    /// a "failed Name (12ms)" line per failure with its message and, after its "from" line, its stack trace, then what it wrote, indented, under
+    /// "Standard output" and "Error output"; the same for a "skipped Name" and, with --output Detailed, a "passed Name (12ms)"; then the
+    /// summary's counts.
     /// </summary>
     internal static TestRun SummarizeConsole(int exitCode, string output)
     {
@@ -341,18 +362,37 @@ public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService 
         var counts = lines.Select(line => SummaryCount().Match(line)).Where(match => match.Success).GroupBy(match => match.Groups[1].Value)
             .ToDictionary(count => count.Key, count => int.Parse(count.Last().Groups[2].ValueSpan));
 
-        var failures = new List<TestFailure>();
-        for (var i = 0; i < lines.Count && failures.Count < MaxFailures; i++)
+        var (failures, skipped, outputs) = (new List<TestFailure>(), new List<SkippedTest>(), new List<TestOutput>());
+        for (var i = 0; i < lines.Count; i++)
         {
-            if (FailedTest().Match(lines[i]) is not { Success: true } failed)
+            if (TestLine().Match(lines[i]) is not { Success: true } test)
                 continue;
 
             // A message's lines need not be indented; the next test, assembly or summary line ends it.
             var block = lines.Skip(i + 1).TakeWhile(line => !EndsTest().IsMatch(line)).ToList();
+            var written = "";
+            if (block.FindLastIndex(line => line == "  Standard output") is >= 0 and var start)
+            {
+                written = string.Join('\n', block[(start + 1)..].Where(line => line != "  Error output").Select(line => line.StartsWith("    ", StringComparison.Ordinal) ? line[4..] : line));
+                block = block[..start];
+            }
+
             var from = block.FindIndex(line => line.StartsWith("  from ", StringComparison.Ordinal));
-            var message = string.Join('\n', (from < 0 ? block : block[..from]).Select(line => line.Trim())).Trim();
-            var stack = from < 0 ? [] : block[(from + 1)..].Where(line => line.StartsWith("    at ", StringComparison.Ordinal)).Select(line => line.Trim()).ToList();
-            failures.Add(new(failed.Groups[1].Value, "Failed", message.Length > 0 ? message : null, stack.Count > 0 ? string.Join('\n', stack) : null));
+            var text = string.Join('\n', (from < 0 ? block : block[..from]).Select(line => line.Trim())).Trim();
+            var message = text.Length > 0 ? text : null;
+            var (name, outcome) = (test.Groups["name"].Value, test.Groups["outcome"].Value switch { "failed" => "Failed", "skipped" => "Skipped", _ => "Passed" });
+            if (outcome == "Failed")
+            {
+                var stack = from < 0 ? [] : block[(from + 1)..].Where(line => line.StartsWith("    at ", StringComparison.Ordinal)).Select(line => line.Trim()).ToList();
+                failures.Add(new(name, outcome, message, stack.Count > 0 ? string.Join('\n', stack) : null));
+            }
+            else if (outcome == "Skipped")
+            {
+                skipped.Add(new(name, message));
+            }
+
+            if (OutputOf(name, outcome, written, message) is { } wrote)
+                outputs.Add(wrote);
         }
 
         var buildErrors = BuildTool.ParseMessages(output).Where(message => message.Severity == "Error").ToList();
@@ -363,17 +403,29 @@ public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService 
             counts.GetValueOrDefault("succeeded"),
             counts.GetValueOrDefault("failed"),
             counts.GetValueOrDefault("skipped"),
-            [.. failures],
+            [.. failures.Take(MaxTests)],
+            [.. skipped.Take(MaxTests)],
             buildErrors,
             // Such as an option the test application does not know, or a filter that matched no test.
-            buildErrors.Count == 0 && (counts.Count == 0 || (total == 0 && exitCode != 0)) ? BuildTool.Tail(output) : null);
+            buildErrors.Count == 0 && (counts.Count == 0 || (total == 0 && exitCode != 0)) ? BuildTool.Tail(output) : null,
+            Outputs: [.. outputs.Take(MaxTests)]);
+    }
+
+    /// <summary>What a test wrote, cut to a length; null if nothing, or only the reason it did not run, which NUnit writes there too.</summary>
+    private static TestOutput? OutputOf(string test, string outcome, string written, string? reason)
+    {
+        var text = written.TrimEnd();
+        if (string.IsNullOrWhiteSpace(text) || text.Trim() == reason)
+            return null;
+        return new(test, outcome, text.Length > MaxOutputLength ? $"{text[..MaxOutputLength]}… ({text.Length - MaxOutputLength} more characters)" : text);
     }
 
     [GeneratedRegex(@"^\s+(total|failed|succeeded|skipped): (\d+)$")]
     private static partial Regex SummaryCount();
 
-    [GeneratedRegex(@"^failed (.+) \([^()]*\)$")]
-    private static partial Regex FailedTest();
+    // A skipped test has no duration.
+    [GeneratedRegex(@"^(?:(?<outcome>failed|passed) (?<name>.+) \([^()]*\)|(?<outcome>skipped) (?<name>.+?)(?: \(\d[^()]*s\))?)$")]
+    private static partial Regex TestLine();
 
     [GeneratedRegex(@"^(failed |skipped |passed |Running tests from |Test run summary|Exit code:|\S.*\.dll \(.*\) (failed|passed))")]
     private static partial Regex EndsTest();
@@ -384,14 +436,13 @@ public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService 
         var counters = reports.SelectMany(report => report.Descendants(Trx + "Counters")).ToList();
         int Count(params string[] outcomes) => counters.Sum(counter => outcomes.Sum(outcome => (int?)counter.Attribute(outcome) ?? 0));
 
-        var failures = reports.SelectMany(report => report.Descendants(Trx + "UnitTestResult"))
-            .Where(result => (string?)result.Attribute("outcome") is "Failed" or "Error" or "Timeout" or "Aborted")
-            .Take(MaxFailures)
-            .Select(result => new TestFailure(
-                (string)result.Attribute("testName")!,
-                (string)result.Attribute("outcome")!,
-                result.Descendants(Trx + "Message").FirstOrDefault()?.Value.Trim(),
-                result.Descendants(Trx + "StackTrace").FirstOrDefault()?.Value.Trim()));
+        var results = reports.SelectMany(report => report.Descendants(Trx + "UnitTestResult")).Select(result => (
+            Test: (string)result.Attribute("testName")!,
+            // VSTest has no outcome of its own for inconclusive tests: they are not executed, as ignored ones.
+            Outcome: (string?)result.Attribute("outcome") is "NotExecuted" or "Inconclusive" ? "Skipped" : (string?)result.Attribute("outcome") ?? "",
+            Message: result.Descendants(Trx + "Message").FirstOrDefault()?.Value.Trim(),
+            StackTrace: result.Descendants(Trx + "StackTrace").FirstOrDefault()?.Value.Trim(),
+            Written: string.Join('\n', result.Elements(Trx + "Output").Elements().Where(written => written.Name == Trx + "StdOut" || written.Name == Trx + "StdErr").Select(written => written.Value)))).ToList();
 
         var buildErrors = BuildTool.ParseMessages(output).Where(message => message.Severity == "Error").ToList();
         return new(
@@ -401,10 +452,13 @@ public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService 
             Count("failed", "error", "timeout", "aborted"),
             // VSTest leaves notExecuted at 0 for ignored tests, but does not count them as executed.
             Count("total") - Count("executed"),
-            [.. failures],
+            [.. results.Where(result => result.Outcome is "Failed" or "Error" or "Timeout" or "Aborted").Take(MaxTests)
+                .Select(result => new TestFailure(result.Test, result.Outcome, result.Message, result.StackTrace))],
+            [.. results.Where(result => result.Outcome == "Skipped").Take(MaxTests).Select(result => new SkippedTest(result.Test, result.Message))],
             buildErrors,
             // Such as a test adapter that failed, or a filter that matched no test.
-            (reports.Count == 0 || Count("total") == 0) && buildErrors.Count == 0 ? BuildTool.Tail(output) : null);
+            (reports.Count == 0 || Count("total") == 0) && buildErrors.Count == 0 ? BuildTool.Tail(output) : null,
+            Outputs: [.. results.Select(result => OutputOf(result.Test, result.Outcome, result.Written, result.Message)).OfType<TestOutput>().Take(MaxTests)]);
     }
 
     /// <summary>The line coverage per source file from Cobertura reports, one per test project; a line counts as run if any test project ran it.</summary>
@@ -438,17 +492,28 @@ public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService 
         return string.Join(", ", ranges);
     }
 
-    /// <param name="Skipped">Tests that did not run, such as ignored ones.</param>
+    /// <param name="Skipped">Tests that did not run, such as ignored ones, or that ended inconclusive.</param>
+    /// <param name="SkippedTests">Those tests, with why.</param>
     /// <param name="Coverage">With coverage, the line coverage of each source file the tests loaded.</param>
     /// <param name="Hang">With hangTimeout, when a test hung: what ran, and the test host's dump and threads.</param>
     /// <param name="Runs">With repeat: how many runs there were; the counts are their sums.</param>
     /// <param name="FailedRuns">With repeat: each test that failed, with in how many runs.</param>
     /// <param name="Mutation">With mutate: the mutation score and the mutants no test detected.</param>
+    /// <param name="Outputs">With testOutput: what each test wrote, of those that wrote anything.</param>
     public sealed record TestRun(
-        bool Succeeded, int Total, int Passed, int Failed, int Skipped, IReadOnlyList<TestFailure> Failures, IReadOnlyList<BuildTool.BuildMessage> BuildErrors, string? Output,
-        IReadOnlyList<FileCoverage>? Coverage = null, HangReport? Hang = null, int? Runs = null, IReadOnlyList<TestRepeat>? FailedRuns = null, MutationReport? Mutation = null);
+        bool Succeeded, int Total, int Passed, int Failed, int Skipped, IReadOnlyList<TestFailure> Failures, IReadOnlyList<SkippedTest> SkippedTests,
+        IReadOnlyList<BuildTool.BuildMessage> BuildErrors, string? Output,
+        IReadOnlyList<FileCoverage>? Coverage = null, HangReport? Hang = null, int? Runs = null, IReadOnlyList<TestRepeat>? FailedRuns = null, MutationReport? Mutation = null,
+        IReadOnlyList<TestOutput>? Outputs = null);
 
+    /// <param name="StackTrace">Null without stackTraces.</param>
     public sealed record TestFailure(string Test, string Outcome, string? Message, string? StackTrace);
+
+    /// <param name="Reason">Why it did not run, as its Ignore or Skip says, or the message it ended inconclusive with.</param>
+    public sealed record SkippedTest(string Test, string? Reason);
+
+    /// <param name="Output">Its standard output, then its standard error.</param>
+    public sealed record TestOutput(string Test, string Outcome, string Output);
 
     /// <param name="Lines">The lines with code.</param>
     /// <param name="Covered">The lines with code that a test ran.</param>
