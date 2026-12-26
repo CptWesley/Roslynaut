@@ -13,7 +13,7 @@ public sealed class SymbolSourceTool(WorkspaceService workspace, AssemblyLoader 
 {
     public Delegate Handler => GetSourceAsync;
 
-    [McpServerTool(Name = "symbol_source", ReadOnly = true, OpenWorld = true)]
+    [McpServerTool(Name = "symbol_source", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Returns the source code of a symbol's declaration, such as a whole method, property or type; one entry per declaration, "
         + "so a partial type has several. Each Source starts at the beginning of the line given by its Location. For a symbol from a referenced "
         + "assembly, the source comes from the files its PDB lists (see assembly_sources), and Document tells where from and whether it is "

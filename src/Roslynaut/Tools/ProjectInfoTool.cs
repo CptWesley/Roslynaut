@@ -10,7 +10,7 @@ public sealed class ProjectInfoTool(WorkspaceService workspace) : IMcpTool
 
     public Delegate Handler => GetProjectInfoAsync;
 
-    [McpServerTool(Name = "project_info", ReadOnly = true)]
+    [McpServerTool(Name = "project_info", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Returns MSBuild information per project: target framework, key properties, project and package references; and for a "
         + "project that did not load, the MSBuild errors that explain why, such as a restore that did not run.")]
     private async Task<IEnumerable<ProjectSummary>> GetProjectInfoAsync([Description(ToolDefaults.ProjectPath)] string projectPath) =>

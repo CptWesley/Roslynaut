@@ -9,7 +9,7 @@ public sealed class WorkspaceSymbolsTool(WorkspaceService workspace, ResultCache
 {
     public Delegate Handler => FindSymbolsAsync;
 
-    [McpServerTool(Name = "workspace_symbols", ReadOnly = true)]
+    [McpServerTool(Name = "workspace_symbols", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Searches type and member declarations by name, matching substrings and camel-case humps like an IDE's 'Go to symbol'; with "
         + "includeReferenced, also the types of the assemblies the projects reference, such as packages and the framework. Paged.")]
     private async Task<PagedResult<SymbolEntry>> FindSymbolsAsync(

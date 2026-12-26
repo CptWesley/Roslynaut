@@ -14,7 +14,7 @@ public sealed class SyntaxTreeTool(WorkspaceService workspace) : IMcpTool
 
     public Delegate Handler => DumpTreeAsync;
 
-    [McpServerTool(Name = "syntax_tree", ReadOnly = true)]
+    [McpServerTool(Name = "syntax_tree", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Dumps the syntax tree of some lines of a file, from the smallest node that covers them: each node with its kind, line and text, "
         + "indented by depth. With operations, dumps the semantic operation tree instead, with types, constants and the symbols operations "
         + "refer to. For writing analyzers or generators, or understanding how code binds. At most 400 nodes.")]

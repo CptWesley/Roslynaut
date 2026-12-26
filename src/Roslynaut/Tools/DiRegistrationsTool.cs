@@ -11,7 +11,7 @@ public sealed partial class DiRegistrationsTool(WorkspaceService workspace) : IM
 {
     public Delegate Handler => ListAsync;
 
-    [McpServerTool(Name = "di_registrations", ReadOnly = true)]
+    [McpServerTool(Name = "di_registrations", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Lists the Microsoft.Extensions.DependencyInjection registrations in source, per service type: each AddSingleton, AddScoped, "
         + "AddTransient, TryAdd*, AddKeyed* and AddHostedService call with its implementation (a type, or the factory or instance it gives), "
         + "lifetime and location; which registration wins, the last in source order, as a resolve takes the last; the constructors the service "

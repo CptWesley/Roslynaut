@@ -8,7 +8,7 @@ public sealed class GeneratedSourcesTool(WorkspaceService workspace, ResultCache
 {
     public Delegate Handler => ListGeneratedSourcesAsync;
 
-    [McpServerTool(Name = "generated_sources", ReadOnly = true)]
+    [McpServerTool(Name = "generated_sources", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Lists the files that source generators add to the projects, such as for System.Text.Json, regular expressions or logging; "
         + "with a name, returns the content of the matching files. They are part of the compilation but not on disk. Paged.")]
     private async Task<PagedResult<GeneratedSource>> ListGeneratedSourcesAsync(

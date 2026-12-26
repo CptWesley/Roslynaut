@@ -13,7 +13,7 @@ public sealed partial class AffectedTestsTool(WorkspaceService workspace) : IMcp
 {
     public Delegate Handler => FindAffectedTestsAsync;
 
-    [McpServerTool(Name = "affected_tests", ReadOnly = true)]
+    [McpServerTool(Name = "affected_tests", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Finds the tests a change can affect: maps the lines of C# files that differ from a git commit (uncommitted changes by default, "
         + "new untracked files included) to the members they are in, then finds the tests that use those members, directly or through up to 3 "
         + "calls in between, as find_tests does. Returns the changed members, the tests, and one Filter for run_tests that runs them all; and "

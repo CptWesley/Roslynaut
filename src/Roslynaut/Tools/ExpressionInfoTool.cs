@@ -13,7 +13,7 @@ public sealed class ExpressionInfoTool(WorkspaceService workspace) : IMcpTool
 
     public Delegate Handler => DescribeExpressionAsync;
 
-    [McpServerTool(Name = "expression_info", ReadOnly = true)]
+    [McpServerTool(Name = "expression_info", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Describes the expression at a position and up to 4 expressions around it, innermost first: its type, the type it converts to "
         + "and how, its constant value, its null state and the symbol it binds to; when binding fails, the candidates and why they failed.")]
     private async Task<IEnumerable<ExpressionInfo>> DescribeExpressionAsync(

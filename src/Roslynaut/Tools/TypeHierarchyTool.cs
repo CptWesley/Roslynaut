@@ -20,7 +20,7 @@ public sealed class TypeHierarchyTool(WorkspaceService workspace, ResultCache ca
 {
     public Delegate Handler => GetHierarchyAsync;
 
-    [McpServerTool(Name = "type_hierarchy", ReadOnly = true)]
+    [McpServerTool(Name = "type_hierarchy", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Lists the supertypes (base types, then all implemented interfaces) or the subtypes (all derived types, and for an interface its "
         + "derived interfaces and implementing types) of a type. For a variable, field or property, of its type; for a constructor, of the type it constructs. Paged.")]
     private async Task<PagedResult<SymbolEntry>> GetHierarchyAsync(

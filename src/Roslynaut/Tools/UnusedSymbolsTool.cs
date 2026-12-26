@@ -9,7 +9,7 @@ public sealed class UnusedSymbolsTool(WorkspaceService workspace, ResultCache ca
 {
     public Delegate Handler => FindUnusedAsync;
 
-    [McpServerTool(Name = "unused_symbols", ReadOnly = true)]
+    [McpServerTool(Name = "unused_symbols", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Finds types and members declared in source that nothing references, not even the code under #if that the load leaves out; "
         + "the members of an unused type are left out, and so is generated code. Public ones are left out unless asked for, as they can be used "
         + "from outside. So are overrides, interface implementations, "

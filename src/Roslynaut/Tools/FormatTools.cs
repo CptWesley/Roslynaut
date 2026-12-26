@@ -15,7 +15,7 @@ public sealed class FormatTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => FormatFileAsync;
 
-    [McpServerTool(Name = "format", Destructive = true, Idempotent = true)]
+    [McpServerTool(Name = "format", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description("Formats a C# file, or some of its lines, by the project's .editorconfig settings, and writes it to disk.")]
     private async Task<EditResult> FormatFileAsync(
         [Description(ToolDefaults.ProjectPath)] string projectPath,
@@ -46,7 +46,7 @@ public sealed class OrganizeUsingsTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => OrganizeUsingsAsync;
 
-    [McpServerTool(Name = "organize_usings", Destructive = true, Idempotent = true)]
+    [McpServerTool(Name = "organize_usings", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description("Removes the using directives a C# file does not need, sorts the rest as the project's .editorconfig says, and writes it to disk.")]
     private async Task<EditResult> OrganizeUsingsAsync(
         [Description(ToolDefaults.ProjectPath)] string projectPath,

@@ -13,7 +13,7 @@ public sealed class SignatureHelpTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => GetSignatureHelpAsync;
 
-    [McpServerTool(Name = "signature_help", ReadOnly = true)]
+    [McpServerTool(Name = "signature_help", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("At a position between the parentheses (or brackets) of a call, constructor or indexer: the overloads it could call, "
         + "with their documentation, which one the arguments pick, and which parameter the argument at the position goes to.")]
     private async Task<IEnumerable<Signature>> GetSignatureHelpAsync(

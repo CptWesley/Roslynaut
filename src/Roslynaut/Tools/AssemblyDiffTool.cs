@@ -36,7 +36,7 @@ public sealed class AssemblyDiffTool(AssemblyFinder finder, PdbService pdbs, ICa
 {
     public Delegate Handler => DiffAssembliesAsync;
 
-    [McpServerTool(Name = "assembly_diff", ReadOnly = true)]
+    [McpServerTool(Name = "assembly_diff", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Shows how a type or member differs between two builds of an assembly, such as two versions of a NuGet package, referenced or not, or "
         + "a release and a local build: the unified diff of its decompiled code per overload, or that it is the same, added or removed; and what each "
         + "version of a package depends on. Tells why behaviour changed with an upgrade. A member's diff leaves out the methods it calls: pass the type "

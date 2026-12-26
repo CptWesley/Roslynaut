@@ -10,7 +10,7 @@ public sealed class EndpointsTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => ListAsync;
 
-    [McpServerTool(Name = "aspnet_endpoints", ReadOnly = true)]
+    [McpServerTool(Name = "aspnet_endpoints", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Lists the HTTP endpoints of ASP.NET Core projects from their source: controller actions, with their [Route] and [Http*] templates "
         + "combined with the controller's, and minimal API Map* calls, with the prefixes of the MapGroup calls they hang off; each with its "
         + "HTTP method, route, handler and the attributes or calls that add to it, such as [Authorize] or RequireAuthorization. Maps a URL from "

@@ -16,7 +16,7 @@ public sealed class SymbolAsmTool(WorkspaceService workspace, AssemblyLoader ass
     public Delegate Handler => GetAsmAsync;
 
     // Not read-only: a workload runs code of the project.
-    [McpServerTool(Name = "symbol_asm")]
+    [McpServerTool(Name = "symbol_asm", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("Compiles the declaring project from its current source and disassembles the native code the JIT generates for a type, method, "
         + "property or event declared in it; for one of a referenced assembly, such as a package's, the code of that assembly. " + JitDisassembler.ResultDescription + " With typeArguments, generic code compiles for those instead, "
         + "as each value type gets code of its own. With pgoWorkload, the code is what long-running code gets: Tier1, with Dynamic PGO's guarded "

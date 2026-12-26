@@ -7,7 +7,7 @@ public sealed class ListSymbolsTool(WorkspaceService workspace, ResultCache cach
 {
     public Delegate Handler => ListSymbolsAsync;
 
-    [McpServerTool(Name = "list_symbols", ReadOnly = true)]
+    [McpServerTool(Name = "list_symbols", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Lists the symbols declared in a symbol: a namespace's namespaces and types, a type's members, a method's or indexer's parameters "
         + "and locals. For a variable, field or other property it lists the members of its type. Paged.")]
     private async Task<PagedResult<SymbolEntry>> ListSymbolsAsync(

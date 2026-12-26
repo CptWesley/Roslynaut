@@ -13,7 +13,7 @@ public sealed partial class BenchmarkTool(WorkspaceService workspace, NuGetServi
 
     public string? Unavailable => EvaluateTool.NotAllowed;
 
-    [McpServerTool(Name = "benchmark", Destructive = true, OpenWorld = true)]
+    [McpServerTool(Name = "benchmark", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("Measures how fast pieces of C# are with BenchmarkDotNet, in Release, against the project's current code: per case, the mean "
         + "time with its error and standard deviation, the ratio to the first case, and the bytes allocated per operation with the Gen0 "
         + "collections. Pass cases to compare implementations, as before keeping an optimization; or leave them out to run the project's own "

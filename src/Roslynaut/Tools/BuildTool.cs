@@ -22,7 +22,7 @@ public sealed class BuildTool : IMcpTool
 
     public Delegate Handler => BuildAsync;
 
-    [McpServerTool(Name = "build", Idempotent = true)]
+    [McpServerTool(Name = "build", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Builds a project or solution with dotnet build, and returns whether it succeeded, with its errors and warnings (errors first, "
         + "at most 100). Output is the end of the build log when it failed without any. With timings, also where the build spent its time. "
         + "With binlogPath, keeps the build's binary log for the build_* tools.")]

@@ -307,7 +307,7 @@ public sealed class ChangeSignatureTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => ChangeSignatureAsync;
 
-    [McpServerTool(Name = "change_signature", Destructive = true)]
+    [McpServerTool(Name = "change_signature", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Changes the parameters of a method, constructor, indexer or delegate and updates every call site, override, implementation and "
         + "documentation comment across the solution, as an IDE's Change signature does: reorders, removes and adds parameters. Writes the changed "
         + "files to disk and returns their paths.")]
@@ -333,7 +333,7 @@ public sealed class ExtractInterfaceTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => ExtractInterfaceAsync;
 
-    [McpServerTool(Name = "extract_interface", Destructive = true)]
+    [McpServerTool(Name = "extract_interface", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Extracts an interface from a class, struct or interface: declares it with the chosen public instance members, in a new file by "
         + "default, and makes the type implement it. Writes the changed files to disk and returns their paths.")]
     private async Task<ChangedFiles> ExtractInterfaceAsync(
@@ -359,7 +359,7 @@ public sealed class MoveToNamespaceTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => MoveAsync;
 
-    [McpServerTool(Name = "move_to_namespace", Destructive = true)]
+    [McpServerTool(Name = "move_to_namespace", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Moves a type, or all the types of a namespace declaration, to another namespace, as an IDE's Move to namespace does: changes the "
         + "declaration and updates the using directives of the code that uses them. Writes the changed files to disk and returns their paths.")]
     private async Task<ChangedFiles> MoveAsync(

@@ -10,7 +10,7 @@ public sealed class CalleesTool(WorkspaceService workspace, ResultCache cache) :
 {
     public Delegate Handler => FindCalleesAsync;
 
-    [McpServerTool(Name = "callees", ReadOnly = true)]
+    [McpServerTool(Name = "callees", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Finds what a member uses (outgoing calls): the methods, constructors, properties, events, method groups and user-defined "
         + "operators it refers to, each with the locations it refers to them at. Paged.")]
     private async Task<PagedResult<CallersTool.Caller>> FindCalleesAsync(

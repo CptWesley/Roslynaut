@@ -13,7 +13,7 @@ public sealed class MsBuildEvaluateTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => EvaluateAsync;
 
-    [McpServerTool(Name = "msbuild_evaluate", ReadOnly = true)]
+    [McpServerTool(Name = "msbuild_evaluate", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Returns MSBuild properties and items per project, as its design-time build evaluated them, such as TargetPath, "
         + "DefineConstants, Compile or PackageReference. Names may contain * wildcards.")]
     private async Task<IEnumerable<Evaluation>> EvaluateAsync(
@@ -45,7 +45,7 @@ public sealed class MsBuildPropertyTraceTool : IMcpTool
 {
     public Delegate Handler => TraceAsync;
 
-    [McpServerTool(Name = "msbuild_property_trace", ReadOnly = true)]
+    [McpServerTool(Name = "msbuild_property_trace", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Explains where an MSBuild property gets its value: every place in the project and its imports, such as Directory.Build.props "
         + "and the SDK's props and targets, that sets it, in evaluation order, each with its file, condition and the text it sets; and the value it "
         + "ends with. Settings inside a target apply only when that target runs. Global properties and environment variables can set it too.")]
@@ -121,7 +121,7 @@ public sealed class WorkspaceOptionsTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => ConfigureAsync;
 
-    [McpServerTool(Name = "workspace_options", Idempotent = true)]
+    [McpServerTool(Name = "workspace_options", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Reloads a project or solution for another target framework or configuration, such as net48 or Release, so that code under "
         + "#if for it shows, with its diagnostics; every later call with this path uses them. Omit both to go back to the defaults: each "
         + "project's first target framework, and its own configuration. Returns each project with the framework it loaded and the ones it has.")]
@@ -154,7 +154,7 @@ public sealed class ProjectGraphTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => GetGraphAsync;
 
-    [McpServerTool(Name = "project_graph", ReadOnly = true)]
+    [McpServerTool(Name = "project_graph", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Lists the loaded projects in build order, each with its target framework, output type, the projects it references "
         + "and the projects that reference it.")]
     private async Task<IEnumerable<ProjectNode>> GetGraphAsync([Description(ToolDefaults.ProjectPath)] string projectPath) =>
@@ -196,7 +196,7 @@ public sealed class PackagesTool(WorkspaceService workspace, ResultCache cache) 
 {
     public Delegate Handler => ListPackagesAsync;
 
-    [McpServerTool(Name = "packages", ReadOnly = true)]
+    [McpServerTool(Name = "packages", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Lists the NuGet packages of the projects with dotnet list package: all of them, or only the outdated ones (with their latest "
         + "version), the vulnerable ones (with severities and advisories) or the deprecated ones; transitive packages too, if asked. "
         + "Outdated, Vulnerable and Deprecated ask the package sources. Paged.")]

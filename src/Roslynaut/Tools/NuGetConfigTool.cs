@@ -19,7 +19,7 @@ public sealed class NuGetConfigTool : IMcpTool
 {
     public Delegate Handler => DescribeConfig;
 
-    [McpServerTool(Name = "nuget_config", ReadOnly = true)]
+    [McpServerTool(Name = "nuget_config", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Returns the NuGet configuration restore uses for the project: the nuget.config files that apply, the package sources and whether "
         + "they have credentials (never the credentials), package source mapping, the global packages folder and the fallback folders. "
         + "Helps with restore errors such as NU1101 (package not found) or NU1301 (source unreachable).")]

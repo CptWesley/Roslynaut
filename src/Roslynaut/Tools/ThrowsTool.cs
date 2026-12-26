@@ -11,7 +11,7 @@ public sealed class ThrowsTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => FindThrowsAsync;
 
-    [McpServerTool(Name = "throws", ReadOnly = true)]
+    [McpServerTool(Name = "throws", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Finds the exceptions that can leave a member: those it throws itself, those that members it calls throw (followed into source "
         + "up to depth calls deep), and those that methods of referenced assemblies document with <exception>; each with where in the member "
         + "it comes from and the chain of calls to the throw. For a member of a referenced assembly, those it documents. Exceptions a catch "

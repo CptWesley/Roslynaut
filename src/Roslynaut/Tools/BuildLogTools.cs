@@ -111,7 +111,7 @@ public sealed class BuildProblemsTool : IMcpTool
 
     public Delegate Handler => Check;
 
-    [McpServerTool(Name = "build_problems", ReadOnly = true)]
+    [McpServerTool(Name = "build_problems", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Checks a build's binary log for problems that make outputs wrong, parallel builds flaky or builds slow: files that copies from more "
         + "than one source wrote (double writes: the last copy wins), projects built more than once with different global properties, and assembly "
         + "version conflicts, with what depends on each version and which one ResolveAssemblyReference chose.")]
@@ -211,7 +211,7 @@ public sealed class BuildIncrementalityTool : IMcpTool
 {
     public Delegate Handler => CheckAsync;
 
-    [McpServerTool(Name = "build_incrementality", Idempotent = true)]
+    [McpServerTool(Name = "build_incrementality", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Checks that a build is incremental: builds the project twice and reports what the second build, which should have nothing to do, "
         + "did anyway: the targets with Inputs and Outputs that ran, each with the output that was missing or the input that was newer, and the "
         + "files it copied. Or reads the binary log of such a second build. Empty lists mean the build is incremental.")]
@@ -273,7 +273,7 @@ public sealed class BuildFileOriginTool : IMcpTool
 {
     public Delegate Handler => Trace;
 
-    [McpServerTool(Name = "build_file_origin", ReadOnly = true)]
+    [McpServerTool(Name = "build_file_origin", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Explains where a file that a build wrote came from: each copy to it, with its source, project, target and task; then where each "
         + "source came from in turn, back to the compilation that wrote it. Copies from different sources to one file are a double write: the last "
         + "one wins. Empty if no copy or compilation in the log wrote it; other tasks are not tracked.")]
@@ -318,7 +318,7 @@ public sealed class BuildTargetWhyTool : IMcpTool
 {
     public Delegate Handler => Explain;
 
-    [McpServerTool(Name = "build_target_why", ReadOnly = true)]
+    [McpServerTool(Name = "build_target_why", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Explains why a target ran or was skipped, in each project of a build's binary log where it appears: the chain of targets that asked "
         + "for it, through DependsOnTargets, BeforeTargets or AfterTargets, up to the target the build started with; and for a target with Inputs "
         + "and Outputs, the output that was missing or the input that was newer, or that its outputs were up to date. For a target that ran after "
@@ -387,7 +387,7 @@ public sealed class BuildPropertyTraceTool : IMcpTool
 
     public Delegate Handler => Trace;
 
-    [McpServerTool(Name = "build_property_trace", ReadOnly = true)]
+    [McpServerTool(Name = "build_property_trace", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Traces an MSBuild property or item type through a build's binary log: its value in each project after evaluation; then each change "
         + "in order: reassignments during evaluation with file and line, and while targets ran, properties set in a target or output by a task, and "
         + "items added, removed or output by a task, each with project, target and task. Unlike msbuild_property_trace, which reads the project, this "
@@ -472,7 +472,7 @@ public sealed class BuildLogSearchTool : IMcpTool
 {
     public Delegate Handler => Search;
 
-    [McpServerTool(Name = "build_log_search", ReadOnly = true)]
+    [McpServerTool(Name = "build_log_search", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Searches a build's binary log as the MSBuild Structured Log Viewer does, and returns each match with the project, target and task it "
         + "is in. Words match the text of any node: messages, properties, items, metadata, targets and tasks; \"quotes\" match a phrase. A $kind keeps "
         + "one kind of node, such as '$task Csc', '$target CoreCompile', '$project App' or '$property name=LangVersion'; project(App) keeps the "
@@ -509,7 +509,7 @@ public sealed class BuildDiffTool : IMcpTool
 
     public Delegate Handler => Diff;
 
-    [McpServerTool(Name = "build_diff", ReadOnly = true)]
+    [McpServerTool(Name = "build_diff", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Compares two binary logs of a build, such as a passing and a failing one, or a local and a CI one: the environment variables that "
         + "differ; per project, the global properties, the properties and items after evaluation, and the compiler arguments (where both compiled) "
         + "that differ; the projects in only one log; and the projects whose work took the most more or less time. Projects match by their path "

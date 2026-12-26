@@ -18,7 +18,7 @@ public sealed class ExplainToolTool(IServiceProvider services) : IMcpTool
 
     public Delegate Handler => Explain;
 
-    [McpServerTool(Name = Name, ReadOnly = true, Idempotent = true)]
+    [McpServerTool(Name = Name, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Describes Roslynaut tools in full: what each does, and its parameters with their types, defaults and descriptions. Call it "
         + "before a tool whose schema has no descriptions.")]
     private IReadOnlyList<ToolExplanation> Explain(

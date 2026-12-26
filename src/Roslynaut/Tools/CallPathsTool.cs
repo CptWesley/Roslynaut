@@ -10,7 +10,7 @@ public sealed class CallPathsTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => FindPathsAsync;
 
-    [McpServerTool(Name = "call_paths", ReadOnly = true)]
+    [McpServerTool(Name = "call_paths", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Finds how one member reaches another through calls: the shortest call chains from 'from' to 'to', each hop with the line of its "
         + "call, and the member it calls through where that is an interface or base member, as for 'how does this request reach the database' "
         + "or 'can this code call that method'. Follows callers back from 'to', so calls through interfaces and overrides count; a lambda's "

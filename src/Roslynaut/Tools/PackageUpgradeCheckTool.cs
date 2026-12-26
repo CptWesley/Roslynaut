@@ -12,7 +12,7 @@ public sealed class PackageUpgradeCheckTool(WorkspaceService workspace, NuGetSer
 {
     public Delegate Handler => CheckUpgradeAsync;
 
-    [McpServerTool(Name = "package_upgrade_check", ReadOnly = true)]
+    [McpServerTool(Name = "package_upgrade_check", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Checks what moving NuGet packages to other versions would break, without changing anything: compiles the projects that reference them "
         + "against the other versions' assemblies and returns the compiler errors and warnings that would be new, such as uses of removed or obsolete APIs. "
         + "Dependencies are not resolved: a version that needs a newer version of another package shows that as an error such as CS1705, "

@@ -13,7 +13,7 @@ public sealed class ControlFlowTool(WorkspaceService workspace) : IMcpTool
 
     public Delegate Handler => GetFlowAsync;
 
-    [McpServerTool(Name = "control_flow", ReadOnly = true)]
+    [McpServerTool(Name = "control_flow", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("The control flow graph of a method, constructor or accessor, as the compiler builds it: its basic blocks with their lines, the "
         + "condition each one branches on and where each outcome goes, where it returns or throws, which blocks cannot be reached, and the "
         + "try, catch and finally each is in. With toLine, the conditions that hold on each path from the start to that line, as for what input "

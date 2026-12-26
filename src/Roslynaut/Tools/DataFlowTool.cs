@@ -11,7 +11,7 @@ public sealed class DataFlowTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => AnalyzeDataFlowAsync;
 
-    [McpServerTool(Name = "data_flow", ReadOnly = true)]
+    [McpServerTool(Name = "data_flow", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Analyzes the statements between two lines, which must be in one block, as for extracting a method: the variables declared, "
         + "flowing in and out, read and written inside and outside, and captured by lambdas; and the exits (return, break, continue, goto) "
         + "and whether the end can be reached.")]

@@ -12,7 +12,7 @@ public sealed class DefinitionTool(WorkspaceService workspace, AssemblyLoader as
 {
     public Delegate Handler => GetDefinitionsAsync;
 
-    [McpServerTool(Name = "definition", ReadOnly = true, OpenWorld = true)]
+    [McpServerTool(Name = "definition", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Resolves a symbol: its signature, documentation (with <inheritdoc/> expanded, and inherited by an undocumented override or implementation) and declaration locations (go to definition + hover). "
         + "For a symbol from a referenced assembly, AssemblyPath is the file to pass to assembly_il, assembly_asm or decompile; "
         + "and if its PDB leads to source, Locations point into local copies of the files that Sources describe.")]

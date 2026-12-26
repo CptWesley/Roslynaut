@@ -635,7 +635,7 @@ public sealed class DotnetProcessesTool : IMcpTool
 {
     public Delegate Handler => List;
 
-    [McpServerTool(Name = "dotnet_processes", ReadOnly = true)]
+    [McpServerTool(Name = "dotnet_processes", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Lists the running .NET processes, to inspect with process_threads or process_heap: their id, name, start time and executable. "
         + "With processId (or dumpPath), only that one, with how it was started and what it loaded: its command line, environment variables, "
         + "runtime version and assemblies with their versions and paths, for a FileLoadException or a version conflict, or to check that it "
@@ -653,7 +653,7 @@ public sealed class ProcessAsyncTool(PdbService pdbs) : IMcpTool
 {
     public Delegate Handler => GetChainsAsync;
 
-    [McpServerTool(Name = "process_async", ReadOnly = true)]
+    [McpServerTool(Name = "process_async", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Shows the async methods of a running .NET process or a dump that wait, as SOS's dumpasync does: chains of awaiting methods from "
         + "the innermost out to the one that started them, each with the await it waits at (a line, where the PDB is at hand), and what the "
         + "innermost waits for, such as a SemaphoreSlim, a TaskCompletionSource or a Task.Delay; chains of the same shape once, with their count. "
@@ -691,7 +691,8 @@ public sealed class ProcessDumpTool : IMcpTool
 {
     public Delegate Handler => WriteAsync;
 
-    [McpServerTool(Name = "process_dump", Destructive = false, Idempotent = false)]
+    // Destructive: it overwrites a file at path.
+    [McpServerTool(Name = "process_dump", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Writes a dump of a running .NET process to a file, as dotnet-dump collect does, to read with process_threads, process_async, "
         + "process_heap, process_objects, process_roots and dotnet_processes after the process has moved on, exited or restarted, or to compare "
         + "two moments. The process pauses while it is written. Returns the file's path and size.")]
@@ -713,7 +714,7 @@ public sealed class ProcessThreadsTool(PdbService pdbs) : IMcpTool
 {
     public Delegate Handler => GetThreadsAsync;
 
-    [McpServerTool(Name = "process_threads", ReadOnly = true)]
+    [McpServerTool(Name = "process_threads", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Snapshots a running .NET process and returns its managed threads, each with its call stack, the exception it is handling, "
         + "if any, and the locks it holds that other threads wait for: for hangs, deadlocks and errors in progress; an async method that waits has no thread, so process_async shows those. Frames give their source file and line where a PDB is at hand, also one that "
         + "assembly_sources or symbol_source downloaded earlier. The process pauses only while the snapshot is taken. Reads a dump file instead, "
@@ -737,7 +738,7 @@ public sealed class ProcessHeapTool : IMcpTool
 
     public Delegate Handler => GetHeapAsync;
 
-    [McpServerTool(Name = "process_heap", ReadOnly = true)]
+    [McpServerTool(Name = "process_heap", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Snapshots a running .NET process and summarizes its managed heap: the object count and size, and the types that take the most "
         + "memory with their object counts and sizes: for memory leaks and growth. With compareTo, the Snapshot of an earlier call, the types that "
         + "grew the most since, with how much, which points at a leak. Walking a big heap takes a while. Reads a dump file instead, if it has the heap.")]
@@ -766,7 +767,7 @@ public sealed class ProcessObjectsTool : IMcpTool
 {
     public Delegate Handler => GetObjectsAsync;
 
-    [McpServerTool(Name = "process_objects", ReadOnly = true)]
+    [McpServerTool(Name = "process_objects", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Shows objects on the managed heap of a running .NET process or a dump, with their field values: the object at an address, or "
         + "else the first objects of a type, such as the ones process_heap counts. A field that references an object shows its address, to "
         + "follow with another call. Also says which thread holds the object's lock, if one does.")]
@@ -786,7 +787,7 @@ public sealed class ProcessRootsTool : IMcpTool
 {
     public Delegate Handler => GetRootsAsync;
 
-    [McpServerTool(Name = "process_roots", ReadOnly = true)]
+    [McpServerTool(Name = "process_roots", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Explains why an object in a running .NET process or a dump stays alive, as gcroot does: the chains of references from roots, "
         + "such as locals, static fields and handles, to the object. For memory leaks, after process_heap and process_objects. Slow on big heaps. "
         + "Finding locals needs the code the JIT compiled, which only a full dump has: in other dumps, chains from locals can be missing.")]

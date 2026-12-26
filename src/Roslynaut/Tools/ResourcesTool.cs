@@ -15,7 +15,7 @@ public sealed partial class ResourcesTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => ResourcesAsync;
 
-    [McpServerTool(Name = "resources", ReadOnly = true)]
+    [McpServerTool(Name = "resources", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Checks the projects' .resx resource files against their translations, Strings.resx against Strings.de.resx and the like: "
         + "per culture the string resources it lacks, which fall back to the neutral text at run time, and those only it has, which nothing "
         + "reads. With unused, also the resources no C# code uses, through the generated class's property (Strings.Key) or by name in a string "

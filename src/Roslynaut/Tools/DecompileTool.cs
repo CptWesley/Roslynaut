@@ -22,7 +22,7 @@ public sealed class DecompileTool(
 {
     public Delegate Handler => DecompileAsync;
 
-    [McpServerTool(Name = "decompile", ReadOnly = true)]
+    [McpServerTool(Name = "decompile", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Decompiles types or members of any .NET assembly to C# with ILSpy's decompiler, such as a build output or a NuGet "
         + "package in any version (assembly_diff compares two): by assembly and name, or by projectPath and the symbol path of a referenced "
         + "assembly's or the solution's symbol. A type comes out whole, with its nested types. "

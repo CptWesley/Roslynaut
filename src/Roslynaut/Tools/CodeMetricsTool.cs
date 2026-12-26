@@ -18,7 +18,7 @@ public sealed class CodeMetricsTool(WorkspaceService workspace, ResultCache cach
 {
     public Delegate Handler => MeasureCodeAsync;
 
-    [McpServerTool(Name = "code_metrics", ReadOnly = true)]
+    [McpServerTool(Name = "code_metrics", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Measures code, most complex first. Members: the cyclomatic complexity, lines, parameters and deepest nesting of each method, "
         + "constructor, operator, or property or event with code. Types: their member count, lines, total and highest member complexity, and "
         + "class coupling: how many other types they use. In the whole solution, a file or a symbol. Generated code, such as source generators' "

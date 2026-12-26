@@ -13,7 +13,7 @@ public sealed class RenameSymbolTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => RenameSymbolAsync;
 
-    [McpServerTool(Name = "rename_symbol", Destructive = true)]
+    [McpServerTool(Name = "rename_symbol", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Renames a symbol declared in source, with all its references across the solution, and the file of a type that has its name. "
         + "Writes the changed files to disk and returns their paths, and the lines under #if that the load leaves out and that have the old name, "
         + "which it does not change.")]

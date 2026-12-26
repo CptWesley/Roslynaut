@@ -8,7 +8,7 @@ public sealed class VerifyPendingTool : IMcpTool
 {
     public Delegate Handler => PendingAsync;
 
-    [McpServerTool(Name = "verify_pending", Destructive = true)]
+    [McpServerTool(Name = "verify_pending", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description("Lists the snapshots that Verify tests received and that do not match the verified ones: each *.received.* file beside its "
         + "*.verified.* file, with the diff from the verified file to the received one, or the text of a new snapshot. accept makes received "
         + "files the verified ones, reject deletes them. Run after run_tests, and accept only a snapshot whose diff is the intended change.")]

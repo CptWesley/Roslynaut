@@ -24,7 +24,7 @@ public sealed class FindTestsTool(WorkspaceService workspace, ResultCache cache)
 
     public Delegate Handler => FindTestsAsync;
 
-    [McpServerTool(Name = "find_tests", ReadOnly = true)]
+    [McpServerTool(Name = "find_tests", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Finds NUnit, xUnit, MSTest and TUnit test methods: all of them, or those that use a symbol (for a type, any of its members), directly or through up to 3 calls in between. "
         + "Each comes with its project and a Filter for run_tests. Paged.")]
     private async Task<PagedResult<TestEntry>> FindTestsAsync(

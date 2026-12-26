@@ -10,7 +10,7 @@ public sealed class TypeLayoutTool(WorkspaceService workspace, AssemblyLoader as
 {
     public Delegate Handler => GetLayoutAsync;
 
-    [McpServerTool(Name = "type_layout", ReadOnly = true)]
+    [McpServerTool(Name = "type_layout", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Shows where the runtime puts the fields of a class or struct declared in the solution, compiled from current source, or of a "
         + "referenced assembly, such as a package's: each field's offset, as the JIT's code addresses it (symbol_asm), and size, base types' fields "
         + "included; the padding between them; the size of an object or struct; and the 64-byte cache line each field starts in. Laid out by the "
