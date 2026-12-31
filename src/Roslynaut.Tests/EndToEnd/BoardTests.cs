@@ -117,6 +117,14 @@ public class BoardTests : BoardToolTest
         (await ExplainAsync(("filePath", "Client.cs"), ("maxCommits", 1))).Commits.Single().Hash.Should().Be(_merge);
         (await ExplainAsync(("filePath", "Client.csproj"))).Commits.Select(commit => commit.Message).Should().Equal("Add the client");
 
+        // Lines are those of the file as it is, not as it was committed.
+        var client = Path.Combine(_forge.Root, "Client.cs");
+        var committed = File.ReadAllText(client);
+        File.WriteAllText(client, "// New.\n// Lines.\n" + committed);
+        (await ExplainAsync(("filePath", "Client.cs"), ("line", 5), ("maxCommits", 1))).Commits.Single().Hash.Should().Be(_merge);
+        (await CallFailingAsync("change_context", ("filePath", "Client.cs"), ("line", 1))).Should().Contain("not committed yet");
+        File.WriteAllText(client, committed);
+
         await _forge.GitAsync("checkout", "-q", "-b", "feature/retry");
         var branch = await ExplainAsync();
         (branch.Branch, branch.PullRequests.Single().PullRequest.Id, branch.Commits.Count).Should().Be(("feature/retry", "7", 0));

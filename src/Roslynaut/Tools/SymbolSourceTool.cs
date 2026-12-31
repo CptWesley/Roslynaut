@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -9,7 +10,7 @@ using Mono.Cecil;
 
 namespace Roslynaut.Tools;
 
-public sealed class SymbolSourceTool(WorkspaceService workspace, AssemblyLoader assemblies, PdbService pdbs) : IMcpTool
+public sealed partial class SymbolSourceTool(WorkspaceService workspace, AssemblyLoader assemblies, PdbService pdbs) : IMcpTool
 {
     public Delegate Handler => GetSourceAsync;
 
@@ -209,9 +210,11 @@ public sealed class SymbolSourceTool(WorkspaceService workspace, AssemblyLoader 
         string log;
         try
         {
+            if (await CommittedLinesAsync(Path.GetDirectoryName(file)!, file, start, end, cancellationToken) is not var (first, last))
+                return [];
             // Each commit starts with a record separator, its fields apart by unit separators, then the diff of the lines.
             log = await AffectedTestsTool.GitAsync(Path.GetDirectoryName(file)!, ["log", "--no-color", "--no-ext-diff", $"-n{count}", "--date=short",
-                "--format=%x1e%H%x1f%an%x1f%ad%x1f%s", $"-L{start},{end}:{Path.GetFileName(file)}"], cancellationToken);
+                "--format=%x1e%H%x1f%an%x1f%ad%x1f%s", $"-L{first},{last}:{Path.GetFileName(file)}"], cancellationToken);
         }
         catch (McpException)
         {
@@ -226,6 +229,48 @@ public sealed class SymbolSourceTool(WorkspaceService workspace, AssemblyLoader 
             return new Commit(fields[0], fields[1], fields[2], fields[3].TrimEnd('\r'), diff.Length > MaxDiff ? diff[..MaxDiff] + "\n..." : diff);
         })];
     }
+
+    /// <summary>
+    /// Where lines of a file are in the last commit, which git log -L counts them in: edits that are not committed yet move them. Null when
+    /// they are all new.
+    /// </summary>
+    internal static async Task<(int Start, int End)?> CommittedLinesAsync(string directory, string file, int start, int end, CancellationToken cancellationToken) =>
+        CommittedLines(await AffectedTestsTool.GitAsync(directory,
+            ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", "--inter-hunk-context=0", "HEAD", "--", Path.GetFileName(file)], cancellationToken), start, end);
+
+    /// <inheritdoc cref="CommittedLinesAsync"/>
+    /// <param name="diff">The changes to the file since the commit, without context lines.</param>
+    internal static (int Start, int End)? CommittedLines(string diff, int start, int end)
+    {
+        var (first, last) = (start, end);
+        foreach (Match hunk in Hunk().Matches(diff))
+        {
+            var (oldStart, oldCount) = Side("old");
+            var (newStart, newCount) = Side("new");
+            var (oldEnd, newEnd) = (oldStart + oldCount, newStart + newCount);
+            // Within a change, only lines that were replaced one by one can be told apart; else all that it replaced count.
+            if (newEnd <= start)
+                first = start + oldEnd - newEnd;
+            else if (newStart <= start)
+                first = oldCount == newCount ? start + oldStart - newStart : oldStart;
+            if (newEnd <= end)
+                last = end + oldEnd - newEnd;
+            else if (newStart <= end)
+                last = oldCount == newCount ? end + oldStart - newStart : oldEnd - 1;
+
+            // Git gives the line before one side's lines when it has none.
+            (int Start, int Count) Side(string side)
+            {
+                var count = hunk.Groups[side + "Count"] is { Success: true } group ? int.Parse(group.ValueSpan) : 1;
+                return (int.Parse(hunk.Groups[side].ValueSpan) + (count == 0 ? 1 : 0), count);
+            }
+        }
+
+        return first <= last ? (first, last) : null;
+    }
+
+    [GeneratedRegex(@"^@@ -(?<old>\d+)(?:,(?<oldCount>\d+))? \+(?<new>\d+)(?:,(?<newCount>\d+))? @@", RegexOptions.Multiline)]
+    private static partial Regex Hunk();
 
     /// <summary>The file and lines of a declaration, 1-based and inclusive.</summary>
     internal static (string File, int Start, int End) LinesOf(SymbolSource source) =>

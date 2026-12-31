@@ -18,6 +18,12 @@ namespace Roslynaut.Boards;
 /// <param name="Directory">A directory in the local repository, whose git configuration applies.</param>
 internal sealed record BoardTarget(string Directory, GitRemote Remote, BoardRepository Repository);
 
+/// <summary>The branch that pull requests are looked up for.</summary>
+/// <param name="Local">Its name in the local repository.</param>
+/// <param name="Name">Its name where it was pushed to.</param>
+/// <param name="ForkOwner">The owner of the fork it was pushed to, or null when that is the repository that is asked.</param>
+internal sealed record SourceBranch(string Local, string Name, string? ForkOwner);
+
 /// <summary>A repository opened with one credential, or none. Results that are cached per access never show what another credential can see.</summary>
 internal sealed class BoardAccess(IWorkspace workspace, BoardPlatform platform, GitCredential? credential, string? note, DateTimeOffset expiresAt)
 {
@@ -99,6 +105,50 @@ public sealed class BoardService(PlatformDetector detector)
         return exitCode == 0 ? output.Trim() : null;
     }
 
+    /// <summary>
+    /// Where a branch was pushed to, which with a fork is not the repository whose pull requests it is in. By what was fetched or pushed, as
+    /// the branch it tracks can also be the one it was made from.
+    /// </summary>
+    internal static async Task<SourceBranch> SourceBranchAsync(BoardTarget target, string branch, CancellationToken cancellationToken)
+    {
+        var directory = target.Directory;
+        var fields = (await AffectedTestsTool.GitAsync(directory,
+            ["for-each-ref", "--format=%(push:remotename)%1f%(upstream:remotename)%1f%(upstream:remoteref)", $"refs/heads/{branch}"], cancellationToken)).Trim('\r', '\n').Split('\x1f');
+        var (pushRemote, trackedRemote, tracked) = fields is [var push, var upstream, var reference] ? (push, upstream, reference) : ("", "", "");
+
+        const string Remotes = "refs/remotes/";
+        var remotes = (await AffectedTestsTool.GitAsync(directory, ["for-each-ref", "--format=%(refname)", $"{Remotes}*/{branch}"], cancellationToken))
+            .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(name => name[Remotes.Length..^(branch.Length + 1)]).ToList();
+
+        var (name, remote) = (branch, remotes.Count == 0 || remotes.Contains(pushRemote) ? pushRemote : remotes[0]);
+        if (remotes.Count == 0 && tracked.StartsWith("refs/heads/", StringComparison.Ordinal))
+        {
+            // Not pushed under its own name. One made from the default branch tracks that, without being it.
+            var (exitCode, main) = await DotnetCli.RunAsync(
+                "git", ["-C", directory, "symbolic-ref", "--quiet", $"{Remotes}{trackedRemote}/HEAD"], TimeSpan.FromMinutes(1), cancellationToken);
+            var trackedName = tracked["refs/heads/".Length..];
+            if (exitCode == 0 && main.Trim() != $"{Remotes}{trackedRemote}/{trackedName}")
+                (name, remote) = (trackedName, trackedRemote);
+        }
+
+        return new(branch, name, remote.Length == 0 || remote == target.Remote.Name ? null : await ForkOwnerAsync());
+
+        async Task<string?> ForkOwnerAsync()
+        {
+            try
+            {
+                var (fork, asked) = ((await RemoteAsync(directory, remote, cancellationToken)).Address, target.Remote.Address);
+                var isFork = fork.Host == asked.Host && !fork.AbsolutePath.Equals(asked.AbsolutePath, StringComparison.OrdinalIgnoreCase);
+                return isFork && fork.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries) is [.., var owner, _] ? Uri.UnescapeDataString(owner) : null;
+            }
+            catch (McpException)
+            {
+                // A local path, or a URL that the branch has instead of a remote's name.
+                return null;
+            }
+        }
+    }
+
     /// <summary>The directory of a project or solution, to run git in.</summary>
     internal static string DirectoryOf(string projectPath)
     {
@@ -162,8 +212,15 @@ public sealed class BoardService(PlatformDetector detector)
             }
             catch (PlatformException e)
             {
-                // Without the exception itself, and in case the platform repeats what it was sent.
-                var message = credential is null ? e.Message : e.Message.Replace(credential.Password, "***");
+                // Without the exception itself.
+                var message = MessageOf(e, credential);
+                if (IsRateLimit(e))
+                {
+                    // Another credential, or none, would only hide that this one is good.
+                    var advice = credential is null ? string.Join(" ", ["", "Requests with a token get a higher limit.", .. problems, Advice(platform, website)]) : "";
+                    throw new McpException($"{message.TrimEnd('.')}. {website.Host} limits how many requests it takes: wait before trying again, up to an hour on GitHub.{advice}");
+                }
+
                 if (!IsRefusal(e))
                     throw new McpException(message);
                 problems.Add($"With {source}: {message.TrimEnd('.')}.");
@@ -181,12 +238,20 @@ public sealed class BoardService(PlatformDetector detector)
         }
     }
 
+    /// <summary>The message of a failure, in case the platform repeats what it was sent.</summary>
+    internal static string MessageOf(Exception e, GitCredential? credential) =>
+        credential is { Password.Length: > 0 } ? e.Message.Replace(credential.Password, "***") : e.Message;
+
+    /// <summary>Whether the platform got too many requests. GitHub answers that with the status of a refusal too, and GraphQL with that of a success.</summary>
+    internal static bool IsRateLimit(PlatformException e) =>
+        e.StatusCode == HttpStatusCode.TooManyRequests || e.Message.Contains("rate limit", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Whether another credential may do better. Azure DevOps answers a credential it does not accept with its sign-in page, as a success or
     /// a redirect; JSON that could not be read, which has an inner exception, is no sign-in page.
     /// </summary>
-    private static bool IsRefusal(PlatformException e) =>
-        e.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden || e.StatusCode < HttpStatusCode.BadRequest && e.InnerException is null;
+    internal static bool IsRefusal(PlatformException e) => !IsRateLimit(e)
+        && (e.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden || e.StatusCode < HttpStatusCode.BadRequest && e.InnerException is null);
 
     private static string? AnonymousNote(BoardPlatform platform) => platform == BoardPlatform.GitHub
         ? "Read without credentials, as git has none that work: GitHub then does not tell which issues a pull request closes, only which it mentions."

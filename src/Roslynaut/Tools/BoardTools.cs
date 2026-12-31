@@ -23,6 +23,7 @@ public sealed partial class ChangeContextTool(BoardService boards, WorkspaceServ
     private const int MaxPullRequestsPerCommit = 5;
     private const int MaxItemsPerPullRequest = 20;
     private const int MaxAncestors = 3;
+    private const int MaxOpenPullRequests = 1000;
 
     /// <summary>How long to look for the pull request of a commit where the platform cannot search for it.</summary>
     private static readonly TimeSpan SearchTime = TimeSpan.FromSeconds(20);
@@ -66,7 +67,8 @@ public sealed partial class ChangeContextTool(BoardService boards, WorkspaceServ
             ? await BoardService.BranchAsync(directory, cancellationToken) ?? throw new McpException("No branch is checked out: pass a commit, symbol or filePath.")
             : null;
         var target = await boards.TargetAsync(projectPath, remote, cancellationToken);
-        return await boards.QueryAsync(target, access => ExplainAsync(access, commits, branch, maxDiscussions, cancellationToken), cancellationToken);
+        var source = branch is null ? null : await BoardService.SourceBranchAsync(target, branch, cancellationToken);
+        return await boards.QueryAsync(target, access => ExplainAsync(access, commits, source, maxDiscussions, cancellationToken), cancellationToken);
     }
 
     /// <summary>The commits that last changed the lines of a symbol's declarations, a line or a file, newest first.</summary>
@@ -81,25 +83,34 @@ public sealed partial class ChangeContextTool(BoardService boards, WorkspaceServ
             if (sources.Count == 0)
                 throw new McpException("The symbol is not declared in the solution's source, so its changes are in another repository.");
             foreach (var (file, start, end) in sources.Select(SymbolSourceTool.LinesOf))
-                ranges.Add([file, $"-L{start},{end}:{Path.GetFileName(file)}"]);
+                await AddLinesAsync(file, start, end);
         }
         else
         {
             var file = Path.GetFullPath(filePath!, directory);
-            ranges.Add(line is null ? [file, "--follow", "--", Path.GetFileName(file)] : [file, $"-L{line},{line}:{Path.GetFileName(file)}"]);
+            if (line is { } only)
+                await AddLinesAsync(file, only, only);
+            else
+                ranges.Add([file, "--follow", "--", Path.GetFileName(file)]);
         }
 
         var hashes = new List<string>();
         foreach (var range in ranges)
         {
-            var parent = Path.GetDirectoryName(range[0])!;
-            if (!Directory.Exists(parent))
-                throw new McpException($"{parent} does not exist.");
-            var log = await AffectedTestsTool.GitAsync(parent, ["log", "-s", $"-n{count}", "--format=%H", .. range[1..]], cancellationToken);
+            var log = await AffectedTestsTool.GitAsync(ParentOf(range[0]), ["log", "-s", $"-n{count}", "--format=%H", .. range[1..]], cancellationToken);
             hashes.AddRange(log.Split('\n', StringSplitOptions.TrimEntries).Where(text => Hash().IsMatch(text)));
         }
 
         return [.. hashes.Distinct()];
+
+        async Task AddLinesAsync(string file, int start, int end)
+        {
+            if (await SymbolSourceTool.CommittedLinesAsync(ParentOf(file), file, start, end, cancellationToken) is var (first, last))
+                ranges.Add([file, $"-L{first},{last}:{Path.GetFileName(file)}"]);
+        }
+
+        static string ParentOf(string file) =>
+            Path.GetDirectoryName(file) is { } parent && Directory.Exists(parent) ? parent : throw new McpException($"The directory of {file} does not exist.");
     }
 
     internal static async Task<IReadOnlyList<GitCommit>> CommitsAsync(string directory, IReadOnlyList<string> revisions, int count, CancellationToken cancellationToken)
@@ -115,32 +126,38 @@ public sealed partial class ChangeContextTool(BoardService boards, WorkspaceServ
     }
 
     internal static async Task<ChangeContext> ExplainAsync(
-        BoardAccess access, IReadOnlyList<GitCommit> commits, string? branch, int maxDiscussions, CancellationToken cancellationToken)
+        BoardAccess access, IReadOnlyList<GitCommit> commits, SourceBranch? branch, int maxDiscussions, CancellationToken cancellationToken)
     {
+        var parts = new BoardParts(access.Credential, cancellationToken);
         var found = await Task.WhenAll(commits.Select(async commit =>
         {
-            var (pulls, note) = await PullRequestsAsync(access, commit, cancellationToken);
-            var items = await access.Workspace.GetWorkItemsByCommitAsync(commit.Hash, cancellationToken).Take(MaxItemsPerPullRequest).ToListAsync(cancellationToken);
-            return (Commit: commit, Pulls: pulls, Items: items, Note: note);
+            var pulls = parts.TryAsync<(IReadOnlyList<IPullRequest>? PullRequests, string? Note)>(
+                $"the pull requests of commit {commit.Hash}", async () => await PullRequestsAsync(access, commit, cancellationToken), default);
+            var items = parts.TryAsync<IReadOnlyList<IWorkItem>?>($"the work items of commit {commit.Hash}", async () => await access.Workspace
+                .GetWorkItemsByCommitAsync(commit.Hash, cancellationToken).Take(MaxItemsPerPullRequest).ToListAsync(cancellationToken), null);
+            await Task.WhenAll(pulls, items);
+            return (Commit: commit, Pulls: (await pulls).PullRequests, Items: await items, (await pulls).Note);
         }));
-        var pullRequests = found.SelectMany(commit => commit.Pulls).ToList();
+        if (found.Length > 0 && found.All(commit => commit.Pulls is null && commit.Items is null))
+            parts.Throw();
+
+        var pullRequests = found.SelectMany(commit => commit.Pulls ?? []).ToList();
+        string? branchNote = null;
         if (branch is not null)
         {
-            // An open one, or else what the branch was last merged with.
-            var ofBranch = await access.Workspace.GetPullRequestsBySourceBranchAsync(branch, cancellationToken: cancellationToken)
-                .Take(MaxPullRequestsPerCommit).ToListAsync(cancellationToken);
-            var open = ofBranch.Where(pull => pull.State == PullRequestState.Open).ToList();
-            pullRequests.AddRange(open.Count > 0 ? open : ofBranch.Take(1));
+            (var ofBranch, branchNote) = await PullRequestsAsync(access, branch, cancellationToken);
+            pullRequests.AddRange(ofBranch);
         }
 
         // The commits of one pull request share it, and pull requests of one issue share that.
         var workItems = new Dictionary<string, IWorkItem>();
-        foreach (var item in found.SelectMany(commit => commit.Items))
+        foreach (var item in found.SelectMany(commit => commit.Items ?? []))
             workItems.TryAdd(item.Url.AbsoluteUri, item);
         var explained = await Task.WhenAll(pullRequests.DistinctBy(pull => pull.Url.AbsoluteUri).Select(async pull =>
         {
-            var links = await pull.GetWorkItemsAsync(cancellationToken: cancellationToken).Take(MaxItemsPerPullRequest).ToListAsync(cancellationToken);
-            return (Links: links, Details: await BoardItems.DetailsAsync(pull, links, access.Platform, maxDiscussions, MaxText, cancellationToken));
+            var links = await parts.TryAsync<IReadOnlyList<PullRequestWorkItem>>($"the work items of {pull.Url.AbsoluteUri}", async () => await pull
+                .GetWorkItemsAsync(cancellationToken: cancellationToken).Take(MaxItemsPerPullRequest).ToListAsync(cancellationToken), []);
+            return (Links: links, Details: await BoardItems.DetailsAsync(pull, links, access.Platform, maxDiscussions, MaxText, cancellationToken, parts));
         }));
         foreach (var link in explained.SelectMany(pull => pull.Links))
             workItems.TryAdd(link.WorkItem.Url.AbsoluteUri, link.WorkItem);
@@ -150,8 +167,8 @@ public sealed partial class ChangeContextTool(BoardService boards, WorkspaceServ
         var generation = workItems.Values.ToList();
         for (var level = 0; level < MaxAncestors && generation.Count > 0; level++)
         {
-            var links = await Task.WhenAll(generation.Select(async item => (Item: item, Parent: await item
-                .GetLinkedWorkItemsAsync(WorkItemRelationships.Parent, cancellationToken).FirstOrDefaultAsync(cancellationToken))));
+            var links = await Task.WhenAll(generation.Select(async item => (Item: item, Parent: await parts.TryAsync($"the parent of {item.Url.AbsoluteUri}", async () => await item
+                .GetLinkedWorkItemsAsync(WorkItemRelationships.Parent, cancellationToken).FirstOrDefaultAsync(cancellationToken), null))));
             generation = [];
             foreach (var (item, parent) in links)
             {
@@ -162,17 +179,48 @@ public sealed partial class ChangeContextTool(BoardService boards, WorkspaceServ
         }
 
         var details = await Task.WhenAll(workItems.Values.Select(async item => await BoardItems.DetailsAsync(
-            item, access.Platform, maxDiscussions, MaxText, cancellationToken) with
+            item, access.Platform, maxDiscussions, MaxText, cancellationToken, parts) with
         {
             Links = parents.GetValueOrDefault(item.Url.AbsoluteUri) is { } parent ? [new(nameof(WorkItemRelationships.Parent), WorkItemEntry.From(parent))] : null,
         }));
         return new(
-            branch,
+            branch?.Local,
             [.. found.Select(commit => new CommitContext(
                 commit.Commit.Hash, commit.Commit.Author, commit.Commit.Date, BoardItems.Shorten(commit.Commit.Message, MaxText),
-                [.. commit.Pulls.Select(pull => pull.Url.AbsoluteUri)], [.. commit.Items.Select(item => item.Url.AbsoluteUri)], commit.Note))],
+                [.. (commit.Pulls ?? []).Select(pull => pull.Url.AbsoluteUri)], [.. (commit.Items ?? []).Select(item => item.Url.AbsoluteUri)], commit.Note))],
             [.. explained.Select(pull => pull.Details)],
-            details);
+            details,
+            branchNote is null ? parts.Notes : [branchNote, .. parts.Notes ?? []]);
+    }
+
+    /// <summary>The open pull requests of a branch, or else the one it was last merged with.</summary>
+    private static async Task<(IReadOnlyList<IPullRequest> PullRequests, string? Note)> PullRequestsAsync(BoardAccess access, SourceBranch branch, CancellationToken cancellationToken)
+    {
+        var tracks = branch.Name == branch.Local ? null : $"The pull requests are those of {branch.Name}, which the branch {branch.Local} tracks.";
+        if (branch.ForkOwner is null || access.Platform is not (BoardPlatform.GitHub or BoardPlatform.Gitea))
+        {
+            var ofBranch = await access.Workspace.GetPullRequestsBySourceBranchAsync(branch.Name, cancellationToken: cancellationToken)
+                .Take(MaxPullRequestsPerCommit).ToListAsync(cancellationToken);
+            var open = ofBranch.Where(pull => pull.State == PullRequestState.Open).ToList();
+            return (open.Count > 0 ? open : [.. ofBranch.Take(1)], tracks);
+        }
+
+        // ponytail: BoardHub only finds a fork's branch by its name on the other platforms, and does not tell which fork a pull request is from,
+        // so this goes through the open ones for those of the fork's owner; ask for "owner:branch" once BoardHub takes the owner of the fork.
+        var (seen, named) = (0, new List<IPullRequest>());
+        await foreach (var pull in access.Workspace.GetPullRequestsAsync(PullRequestState.Open, cancellationToken).Take(MaxOpenPullRequests).WithCancellation(cancellationToken))
+        {
+            seen++;
+            if (pull.SourceBranch == branch.Name)
+                named.Add(pull);
+        }
+
+        var own = named.Where(pull => pull.Author.Equals(branch.ForkOwner, StringComparison.OrdinalIgnoreCase)).Take(MaxPullRequestsPerCommit).ToList();
+        if (own.Count > 0)
+            return (own, tracks);
+        var others = named.Count == 0 ? "" : $" By others, from a branch of that name: {string.Join(", ", named.Take(MaxPullRequestsPerCommit).Select(pull => pull.Url.AbsoluteUri))}.";
+        return ([], $"Found no pull request by {branch.ForkOwner} from the branch {branch.Name} of their fork among the {(seen == MaxOpenPullRequests ? "newest " : "")}{seen} open ones "
+            + $"of {access.Workspace.Path}; merged and closed ones of forks are not searched, but pull_request returns them by number.{others}");
     }
 
     private static async Task<(IReadOnlyList<IPullRequest> PullRequests, string? Note)> PullRequestsAsync(BoardAccess access, GitCommit commit, CancellationToken cancellationToken)
@@ -226,8 +274,10 @@ public sealed partial class ChangeContextTool(BoardService boards, WorkspaceServ
     /// <param name="Branch">The current branch, when no commits were asked for.</param>
     /// <param name="Commits">The commits, newest first.</param>
     /// <param name="WorkItems">The work items of the commits and pull requests, then their parents.</param>
+    /// <param name="Notes">What is missing because a request failed, or why there can be no pull request of the branch.</param>
     public sealed record ChangeContext(
-        string? Branch, IReadOnlyList<CommitContext> Commits, IReadOnlyList<PullRequestDetails> PullRequests, IReadOnlyList<WorkItemDetails> WorkItems);
+        string? Branch, IReadOnlyList<CommitContext> Commits, IReadOnlyList<PullRequestDetails> PullRequests, IReadOnlyList<WorkItemDetails> WorkItems,
+        IReadOnlyList<string>? Notes = null);
 }
 
 public sealed class WorkItemsTool(BoardService boards, ResultCache cache) : IMcpTool
@@ -365,25 +415,30 @@ internal static partial class BoardItems
     [GeneratedRegex(@"^(?<workspace>[^/]+/.+?)/(?:-/)?(?:issues|work_items|pull|pulls|merge_requests|_workitems/edit|_git/(?<repository>[^/]+)/pullrequest)/(?<number>\d+)(?:/|$)", RegexOptions.IgnoreCase)]
     private static partial Regex ItemPath();
 
-    internal static async Task<WorkItemDetails> DetailsAsync(IWorkItem item, BoardPlatform platform, int maxDiscussions, int maxText, CancellationToken cancellationToken)
+    /// <param name="parts">Lets the details do without the discussions when these fail.</param>
+    internal static async Task<WorkItemDetails> DetailsAsync(
+        IWorkItem item, BoardPlatform platform, int maxDiscussions, int maxText, CancellationToken cancellationToken, BoardParts? parts = null)
     {
-        var (discussions, hasMore) = await DiscussionsAsync(item, platform, maxDiscussions, maxText, cancellationToken);
+        var (discussions, hasMore) = await DiscussionsAsync(item, platform, maxDiscussions, maxText, parts, cancellationToken);
         return new(WorkItemEntry.From(item), Text(item.Description, platform, maxText), discussions, hasMore, null, null);
     }
 
     internal static async Task<PullRequestDetails> DetailsAsync(
-        IPullRequest pull, IEnumerable<PullRequestWorkItem> links, BoardPlatform platform, int maxDiscussions, int maxText, CancellationToken cancellationToken)
+        IPullRequest pull, IEnumerable<PullRequestWorkItem> links, BoardPlatform platform, int maxDiscussions, int maxText, CancellationToken cancellationToken,
+        BoardParts? parts = null)
     {
-        var (discussions, hasMore) = await DiscussionsAsync(pull, platform, maxDiscussions, maxText, cancellationToken);
+        var (discussions, hasMore) = await DiscussionsAsync(pull, platform, maxDiscussions, maxText, parts, cancellationToken);
         return new(PullRequestEntry.From(pull), Text(pull.Description, platform, maxText), discussions, hasMore,
             [.. links.Select(link => new WorkItemLink(link.Relationships.ToString(), WorkItemEntry.From(link.WorkItem)))]);
     }
 
     private static async Task<(IReadOnlyList<DiscussionEntry>? Discussions, bool? HasMore)> DiscussionsAsync(
-        IWorkspaceItem item, BoardPlatform platform, int count, int maxText, CancellationToken cancellationToken)
+        IWorkspaceItem item, BoardPlatform platform, int count, int maxText, BoardParts? parts, CancellationToken cancellationToken)
     {
         if (count <= 0)
             return (null, null);
+        if (parts is not null)
+            return await parts.TryAsync($"the discussions of {item.Url.AbsoluteUri}", () => DiscussionsAsync(item, platform, count, maxText, null, cancellationToken), default);
         // One more tells whether there are more.
         var discussions = await item.GetDiscussionsAsync(cancellationToken).Take((int)Math.Min(count + 1L, int.MaxValue)).ToListAsync(cancellationToken);
         return (

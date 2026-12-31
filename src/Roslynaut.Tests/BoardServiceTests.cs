@@ -138,6 +138,113 @@ public class BoardServiceTests
         forge.Requests.Count(request => request.Path == "/api/v1/repos/octo/app/issues/5").Should().Be(1, "the response is kept for a while");
     }
 
+    // GitHub's status for a rate limit is that of a refusal.
+    [TestCase(403, "You have exceeded a secondary rate limit.")]
+    [TestCase(429, "Slow down.")]
+    public async Task Query_ThatHitsARateLimit_SaysSo_AndTriesNoOtherCredential(int status, string message)
+    {
+        using var forge = new FakeForge(path => path switch
+        {
+            "/api/v1/version" => (200, new { version = "1.24.0" }, null),
+            _ => (status, new { message }, null),
+        });
+        await forge.InitializeAsync("echo username=ann; echo password=API-token");
+        var service = Service();
+        var target = await service.TargetAsync(forge.Root, null, CancellationToken.None);
+
+        var error = (await FluentActions.Awaiting(() => service.QueryAsync(target, access => Task.FromResult(1), CancellationToken.None)).Should().ThrowAsync<McpException>()).Which;
+
+        error.Message.Should().Contain(message.TrimEnd('.')).And.Contain("wait before trying again").And.NotContain("Could not read").And.NotContain("scopes");
+        forge.Requests.Where(request => !request.Path.EndsWith("/version")).Should().ContainSingle().Which.Authorization.Should().Be(FakeForge.Basic("ann", "API-token"));
+    }
+
+    [Test]
+    public async Task SourceBranch_IsWhereTheBranchWasPushed()
+    {
+        using var repository = new TestRepository();
+        await repository.InitializeAsync(new Uri("https://github.com/ann/app.git"), "true");
+        await repository.GitAsync("remote", "add", "upstream", "https://github.com/octo/app.git");
+        var commit = await repository.CommitAsync("a.txt", "a", "Add a");
+        foreach (var name in new[] { "origin/pushed", "origin/other", "upstream/main", "upstream/shared" })
+            await repository.GitAsync("update-ref", $"refs/remotes/{name}", commit);
+        await repository.GitAsync("symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/main");
+        await repository.GitAsync("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+        foreach (var (name, start) in new[] { ("pushed", "upstream/main"), ("review", "origin/other"), ("shared", "upstream/shared"), ("unpushed", "upstream/main") })
+            await repository.GitAsync("branch", "-q", "--track", name, start);
+        var target = new BoardTarget(repository.Root, await BoardService.RemoteAsync(repository.Root, null, CancellationToken.None), new(BoardPlatform.GitHub, new("https://github.com/"), "octo/app"));
+        async Task<SourceBranch> SourceAsync(string branch) => await BoardService.SourceBranchAsync(target, branch, CancellationToken.None);
+
+        target.Remote.Name.Should().Be("upstream");
+        (await SourceAsync("pushed")).Should().Be(new SourceBranch("pushed", "pushed", "ann"));
+        (await SourceAsync("review")).Should().Be(new SourceBranch("review", "other", "ann"));
+        (await SourceAsync("shared")).Should().Be(new SourceBranch("shared", "shared", null));
+        (await SourceAsync("unpushed")).Should().Be(new SourceBranch("unpushed", "unpushed", null), "it tracks what it was made from");
+    }
+
+    [Test]
+    public async Task ExplainAsync_FindsThePullRequestOfAFork_ByItsOwner()
+    {
+        FakeForge forge = null!;
+        object Pull(int number, string author, string branch) => new
+        {
+            number, title = $"Pull {number}", state = "open", merged = false, body = "", user = new { login = author },
+            html_url = $"{forge.Address}octo/app/pulls/{number}", head = new { @ref = branch, sha = "" }, @base = new { @ref = "main", sha = "" }, created_at = "2026-01-04T00:00:00Z",
+        };
+        using var disposed = forge = new(path => path.Split('?')[0] switch
+        {
+            "/api/v1/version" => (200, new { version = "1.24.0" }, null),
+            "/api/v1/repos/octo/app" => (200, new { full_name = "octo/app", name = "app", html_url = $"{forge.Address}octo/app" }, null),
+            "/api/v1/repos/octo/app/pulls" => (200, new[] { Pull(3, "bob", "fix"), Pull(2, "Ann", "fix"), Pull(1, "ann", "other") }, null),
+            var other when other.StartsWith("/api/v1/repos/octo/app/") => (200, Array.Empty<object>(), null),
+            _ => (404, new { message = "Not Found" }, null),
+        });
+        await forge.InitializeAsync("true");
+        var service = Service();
+        var target = await service.TargetAsync(forge.Root, null, CancellationToken.None);
+        async Task<ChangeContextTool.ChangeContext> ExplainAsync(string owner) => (await service.QueryAsync(
+            target, access => ChangeContextTool.ExplainAsync(access, [], new("fix", "fix", owner), 0, CancellationToken.None), CancellationToken.None)).Result;
+
+        var own = await ExplainAsync("ann");
+        (own.PullRequests.Single().PullRequest.Id, own.Notes).Should().Be(("2", null));
+
+        var none = await ExplainAsync("eve");
+        none.PullRequests.Should().BeEmpty();
+        none.Notes.Should().ContainSingle().Which.Should().Contain("no pull request by eve").And.Contain("octo/app/pulls/3");
+    }
+
+    [TestCase(500, "It broke on API-token")]
+    [TestCase(403, "API rate limit exceeded")]
+    public async Task ExplainAsync_DoesWithoutThePartsThatFail(int status, string message)
+    {
+        FakeForge forge = null!;
+        using var disposed = forge = new(path => path.Split('?')[0] switch
+        {
+            "/api/v1/version" => (200, new { version = "1.24.0" }, null),
+            "/api/v1/repos/octo/app" => (200, new { full_name = "octo/app", name = "app", html_url = $"{forge.Address}octo/app" }, null),
+            "/api/v1/repos/octo/app/pulls/7" => (200, new
+            {
+                number = 7, title = "Raise the limit", state = "closed", merged = true, body = "", user = new { login = "bob" }, html_url = $"{forge.Address}octo/app/pulls/7",
+                head = new { @ref = "fix", sha = "" }, @base = new { @ref = "main", sha = "" }, created_at = "2026-01-04T00:00:00Z", merged_at = "2026-01-05T00:00:00Z",
+                merge_commit_sha = new string('a', 40),
+            }, null),
+            _ => (status, new { message }, null),
+        });
+        await forge.InitializeAsync("echo username=ann; echo password=API-token");
+        var service = Service();
+        var target = await service.TargetAsync(forge.Root, null, CancellationToken.None);
+        async Task<ChangeContextTool.ChangeContext> ExplainAsync(char hash, string text) => (await service.QueryAsync(target, access => ChangeContextTool.ExplainAsync(
+            access, [new(new string(hash, 40), "Ann", "2026-01-05", text)], null, 5, CancellationToken.None), CancellationToken.None)).Result;
+
+        var context = await ExplainAsync('a', "Raise the limit (#7)");
+
+        var pull = context.PullRequests.Single();
+        (pull.PullRequest.Title, pull.Discussions).Should().Be(("Raise the limit", null));
+        string.Join("\n", context.Notes!).Should().Contain("the discussions of").And.Contain(message.Replace("API-token", "***")).And.NotContain("API-token");
+
+        // With nothing left, there is no result.
+        await FluentActions.Awaiting(() => ExplainAsync('b', "Something")).Should().ThrowAsync<McpException>();
+    }
+
     [Test]
     public async Task Query_ThatNoCredentialAllows_SaysWhatWasTried_WithoutTheTokens()
     {
