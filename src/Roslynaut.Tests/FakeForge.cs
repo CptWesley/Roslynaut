@@ -7,14 +7,12 @@ using System.Text.Json;
 namespace Roslynaut.Tests;
 
 /// <summary>
-/// Stands in for a self-hosted platform on localhost, with a git repository that has it as its remote and a credential helper of its own, so
-/// that the tests never use the credentials of whoever runs them.
+/// Stands in for a self-hosted platform on localhost, with a git repository that has it as its remote.
 /// </summary>
-internal sealed class FakeForge : IDisposable
+internal sealed class FakeForge : TestRepository
 {
     private readonly HttpListener _listener = new();
     private readonly Func<string, (int Status, object? Body, string? Header)> _answer;
-    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("roslynaut-forge-");
 
     /// <param name="answer">Answers a path with a query: the status, what to send as JSON, and a header to add.</param>
     /// <param name="authorization">What a request needs to be answered at all, except for the version.</param>
@@ -36,8 +34,6 @@ internal sealed class FakeForge : IDisposable
     public Uri Address { get; }
 
     public string? Authorization { get; }
-
-    public string Root => _directory.FullName;
 
     public ConcurrentQueue<(string Path, string? Authorization)> Requests { get; } = new();
 
@@ -77,39 +73,13 @@ internal sealed class FakeForge : IDisposable
         }, authorization);
     }
 
-    /// <summary>Makes the directory a git repository with the platform as origin, whose credential helper runs a shell command.</summary>
-    /// <param name="helper">Prints username= and password= lines; reads what git asks for from standard input.</param>
-    public async Task InitializeAsync(string helper, string repository = "octo/app")
-    {
-        await GitAsync("init", "-q", "-b", "main");
-        await GitAsync("remote", "add", "origin", $"{Address}{repository}.git");
-        // The empty one drops those of the machine and the user.
-        await GitAsync("config", "--add", "credential.helper", "");
-        await GitAsync("config", "--add", "credential.helper", $"!f() {{ {helper}; }}; f");
-    }
+    /// <inheritdoc cref="TestRepository.InitializeAsync"/>
+    public Task InitializeAsync(string helper, string repository = "octo/app") => InitializeAsync(new Uri(Address, $"{repository}.git"), helper);
 
-    /// <summary>Commits a file and returns the hash of the commit.</summary>
-    public async Task<string> CommitAsync(string file, string text, string message)
-    {
-        File.WriteAllText(Path.Combine(Root, file), text.ReplaceLineEndings("\n"));
-        await GitAsync("add", ".");
-        await GitAsync("-c", "user.name=Ann", "-c", "user.email=ann@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message);
-        return (await GitAsync("rev-parse", "HEAD")).Trim();
-    }
-
-    public async Task<string> GitAsync(params string[] arguments)
-    {
-        var (exitCode, output) = await DotnetCli.RunAsync("git", ["-C", Root, .. arguments], TimeSpan.FromMinutes(1), CancellationToken.None);
-        exitCode.Should().Be(0, output);
-        return output;
-    }
-
-    public void Dispose()
+    public override void Dispose()
     {
         _listener.Close();
-        foreach (var file in _directory.EnumerateFiles("*", SearchOption.AllDirectories))
-            file.Attributes = FileAttributes.Normal;
-        _directory.Delete(recursive: true);
+        base.Dispose();
     }
 
     private async Task ServeAsync()

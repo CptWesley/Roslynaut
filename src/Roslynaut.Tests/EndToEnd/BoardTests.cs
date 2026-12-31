@@ -4,22 +4,79 @@ using Roslynaut.Tools;
 
 namespace Roslynaut.Tests.EndToEnd;
 
+/// <summary>The base of the tests of the tools on issues and pull requests, which check that no token gets out of the server's memory.</summary>
+public abstract class BoardToolTest : EndToEndTest
+{
+    private readonly StringBuilder _results = new();
+
+    /// <summary>The tokens and passwords that the tests gave the server.</summary>
+    protected List<string> Secrets { get; } = [];
+
+    /// <summary>The project to pass to the tools.</summary>
+    protected abstract string Project { get; }
+
+    // Whatever the tests of this class got back, logged and cached.
+    [TearDown]
+    public void TheTokens_StayInMemory()
+    {
+        var (results, log) = (_results.ToString(), Server.Log);
+        foreach (var secret in Secrets)
+        {
+            results.Should().NotContain(secret);
+            log.Should().NotContain(secret);
+        }
+
+        var cache = Path.Combine(Path.GetTempPath(), "Roslynaut", "Cache", typeof(Program).Assembly.GetName().Version!.ToString(3));
+        foreach (var file in Directory.EnumerateFiles(cache))
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var content = new MemoryStream();
+            stream.CopyTo(content);
+            foreach (var secret in Secrets)
+                content.GetBuffer().AsSpan(0, (int)content.Length).IndexOf(Encoding.UTF8.GetBytes(secret)).Should().Be(-1, file);
+        }
+    }
+
+    /// <summary>Calls a tool on <see cref="Project"/>, unless the arguments have another projectPath.</summary>
+    protected async Task<BoardResult<T>> CallAsync<T>(string tool, params (string Name, object? Value)[] arguments)
+    {
+        var text = await Server.CallTextAsync(tool, Arguments(arguments));
+        _results.Append(text);
+        return System.Text.Json.JsonSerializer.Deserialize<BoardResult<T>>(text, ServerProcess.Json)!;
+    }
+
+    /// <summary>Calls a tool that has to fail, and returns the error it gives.</summary>
+    protected async Task<string> CallFailingAsync(string tool, params (string Name, object? Value)[] arguments)
+    {
+        var error = await Server.CallFailingAsync(tool, Arguments(arguments));
+        _results.Append(error);
+        return error;
+    }
+
+    private Dictionary<string, object?> Arguments((string Name, object? Value)[] arguments)
+    {
+        var all = arguments.ToDictionary(argument => argument.Name, argument => argument.Value);
+        all.TryAdd("projectPath", Project);
+        return all;
+    }
+}
+
 /// <summary>
 /// The tools on issues and pull requests, on a repository whose remote is a stand-in for Gitea on localhost, which only answers requests with
-/// the token that the repository's credential helper gives. That token must not get out of the server's memory.
+/// the token that the repository's credential helper gives. <see cref="SelfHostedBoardTests{TServer}"/> runs them on real servers.
 /// </summary>
-public class BoardTests : EndToEndTest
+public class BoardTests : BoardToolTest
 {
     private readonly string _token = $"marker{Guid.NewGuid():N}";
-    private readonly StringBuilder _results = new();
     private FakeForge _forge = null!;
     private string _merge = null!;
 
-    private string Project => Path.Combine(_forge.Root, "Client.csproj");
+    protected override string Project => Path.Combine(_forge.Root, "Client.csproj");
 
     [OneTimeSetUp]
     public async Task CreateAsync()
     {
+        Secrets.Add(_token);
         _forge = FakeForge.Gitea(() => _merge, FakeForge.Basic("ann", _token));
         await _forge.InitializeAsync($"echo username=ann; echo password={_token}");
         File.WriteAllText(Path.Combine(_forge.Root, ".gitignore"), "bin/\nobj/\n");
@@ -31,33 +88,10 @@ public class BoardTests : EndToEndTest
     [OneTimeTearDown]
     public void Delete() => _forge.Dispose();
 
-    // Whatever the tests of this class got back, logged and cached.
-    [TearDown]
-    public void TheToken_StaysInMemory()
-    {
-        _results.ToString().Should().NotContain(_token);
-        Server.Log.Should().NotContain(_token);
-        var cache = Path.Combine(Path.GetTempPath(), "Roslynaut", "Cache", typeof(Program).Assembly.GetName().Version!.ToString(3));
-        foreach (var file in Directory.EnumerateFiles(cache))
-        {
-            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var content = new MemoryStream();
-            stream.CopyTo(content);
-            content.GetBuffer().AsSpan(0, (int)content.Length).IndexOf(Encoding.UTF8.GetBytes(_token)).Should().Be(-1, file);
-        }
-    }
-
-    private async Task<T> CallAsync<T>(string tool, params (string Name, object? Value)[] arguments)
-    {
-        var text = await Server.CallTextAsync(tool, new(arguments.Select(argument => KeyValuePair.Create(argument.Name, argument.Value))) { ["projectPath"] = Project });
-        _results.Append(text);
-        return System.Text.Json.JsonSerializer.Deserialize<T>(text, ServerProcess.Json)!;
-    }
-
     [Test]
     public async Task ChangeContext_ExplainsWhatChangedASymbol()
     {
-        var context = await CallAsync<BoardResult<ChangeContextTool.ChangeContext>>("change_context", ("symbol", "Client.Retries"), ("maxCommits", 1));
+        var context = await CallAsync<ChangeContextTool.ChangeContext>("change_context", ("symbol", "Client.Retries"), ("maxCommits", 1));
 
         (context.Platform, context.Workspace, context.Note).Should().Be((BoardPlatform.Gitea, "octo/app", null));
         var commit = context.Result.Commits.Single();
@@ -74,7 +108,7 @@ public class BoardTests : EndToEndTest
     [Test]
     public async Task ChangeContext_TakesACommit_ALine_AFile_AndTheBranch()
     {
-        async Task<ChangeContextTool.ChangeContext> ExplainAsync(params (string, object?)[] arguments) => (await CallAsync<BoardResult<ChangeContextTool.ChangeContext>>("change_context", arguments)).Result;
+        async Task<ChangeContextTool.ChangeContext> ExplainAsync(params (string, object?)[] arguments) => (await CallAsync<ChangeContextTool.ChangeContext>("change_context", arguments)).Result;
 
         var head = await ExplainAsync(("commit", "HEAD"));
         (head.Commits.Single().Hash, head.PullRequests.Single().PullRequest.Id).Should().Be((_merge, "7"));
@@ -91,29 +125,27 @@ public class BoardTests : EndToEndTest
     [Test]
     public async Task WorkItems_SearchesAndPages()
     {
-        var open = await CallAsync<BoardResult<PagedResult<WorkItemEntry>>>("work_items", ("state", "Open"));
+        var open = await CallAsync<PagedResult<WorkItemEntry>>("work_items", ("state", "Open"));
         open.Result.Items.Select(item => (item.Id, item.State)).Should().Equal(("9", "Open"));
 
-        var found = await CallAsync<BoardResult<PagedResult<WorkItemEntry>>>("work_items", ("query", "uploads time"), ("label", "Network"), ("assignee", "bob"), ("kind", "issue"));
+        var found = await CallAsync<PagedResult<WorkItemEntry>>("work_items", ("query", "uploads time"), ("label", "Network"), ("assignee", "bob"), ("kind", "issue"));
         found.Result.Items.Select(item => item.Title).Should().Equal("Uploads time out");
         found.Result.TotalCount.Should().Be(1);
 
-        var page = await CallAsync<BoardResult<PagedResult<WorkItemEntry>>>("work_items", ("pageSize", 1));
+        var page = await CallAsync<PagedResult<WorkItemEntry>>("work_items", ("pageSize", 1));
         (page.Result.Items.Single().Id, page.Result.HasMore).Should().Be(("9", true));
     }
 
     [Test]
     public async Task WorkItem_AndPullRequest_TakeNumbersAndUrls()
     {
-        var issue = await CallAsync<BoardResult<WorkItemDetails>>("work_item", ("id", "#5"));
+        var issue = await CallAsync<WorkItemDetails>("work_item", ("id", "#5"));
         (issue.Result.Item.Title, issue.Result.HasMoreDiscussions).Should().Be(("Uploads time out", false));
 
-        var pull = await CallAsync<BoardResult<PullRequestDetails>>("pull_request", ("id", $"{_forge.Address}octo/app/pulls/7"), ("maxDiscussions", 0));
+        var pull = await CallAsync<PullRequestDetails>("pull_request", ("id", $"{_forge.Address}octo/app/pulls/7"), ("maxDiscussions", 0));
         (pull.Result.PullRequest.Title, pull.Result.Discussions).Should().Be(("Raise the retry limit", null));
         pull.Result.WorkItems.Single().Item.Id.Should().Be("5");
 
-        var error = await Server.CallFailingAsync("work_item", new() { ["projectPath"] = Project, ["id"] = "404" });
-        _results.Append(error);
-        error.Should().Contain("octo/app has no work item 404");
+        (await CallFailingAsync("work_item", ("id", "404"))).Should().Contain("octo/app has no work item 404");
     }
 }
