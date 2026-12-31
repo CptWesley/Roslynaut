@@ -7,7 +7,7 @@ public sealed class AssemblyIlTool(AssemblyFinder finder, ResultCache cache) : I
 {
     public Delegate Handler => GetIlAsync;
 
-    [McpServerTool(Name = "assembly_il", ReadOnly = true)]
+    [McpServerTool(Name = "assembly_il", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Disassembles types or methods of any .NET assembly, such as a build output or a NuGet package, to IL. " + IlDisassembler.ResultDescription)]
     private async Task<PagedResult<MethodIL>> GetIlAsync(
         [Description(AssemblyFinder.Assembly)] string assembly,

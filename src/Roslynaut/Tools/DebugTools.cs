@@ -20,7 +20,7 @@ public sealed class DebugAttachTool(DebugService debugger) : IMcpTool
 
     public string? Unavailable => DebugService.Unavailable;
 
-    [McpServerTool(Name = "debug_attach", Destructive = true)]
+    [McpServerTool(Name = "debug_attach", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("Attaches the debugger to a running .NET process, such as a service that misbehaves, sets breakpoints, and waits until it stops "
         + "or exits. Returns its state as debug_start does. debug_stop detaches and leaves the process running. Ends an earlier session.")]
     private Task<DebugState> AttachAsync(
@@ -38,7 +38,7 @@ public sealed class DebugTestTool(DebugService debugger) : IMcpTool
 
     public string? Unavailable => DebugService.Unavailable;
 
-    [McpServerTool(Name = "debug_test", Destructive = true, OpenWorld = true)]
+    [McpServerTool(Name = "debug_test", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("Debugs tests: builds and runs them with dotnet test, attaches the debugger to the test host, sets breakpoints, and waits until "
         + "it stops or exits. Returns its state as debug_start does; once the test host exits, Output has the test results. Ends an earlier "
         + "session; debug_stop ends the test run.")]
@@ -58,7 +58,7 @@ public sealed class DebugStartTool(DebugService debugger) : IMcpTool
 
     public string? Unavailable => DebugService.Unavailable;
 
-    [McpServerTool(Name = "debug_start", Destructive = true, OpenWorld = true)]
+    [McpServerTool(Name = "debug_start", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("Starts debugging a program with netcoredbg: builds a project (or takes a .dll), sets breakpoints, runs it, and waits until it "
         + "stops at a breakpoint, an unhandled exception or its entry, or exits. Returns its state: why it stopped, the call stack, the locals of "
         + "the top frame, and its output so far. Ends an earlier session. Runs the program for real.")]
@@ -79,7 +79,7 @@ public sealed class DebugBreakpointsTool(DebugService debugger) : IMcpTool
 
     public string? Unavailable => DebugService.Unavailable;
 
-    [McpServerTool(Name = "debug_breakpoints", Idempotent = true)]
+    [McpServerTool(Name = "debug_breakpoints", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Replaces the breakpoints in one file of the program being debugged, or else all the breakpoints at methods; none removes them. "
         + "Returns whether the debugger could bind each one to code.")]
     private Task<IReadOnlyList<BreakpointState>> SetAsync(
@@ -109,7 +109,7 @@ public sealed class DebugSetTool(DebugService debugger) : IMcpTool
 
     public string? Unavailable => DebugService.Unavailable;
 
-    [McpServerTool(Name = "debug_set", Destructive = true)]
+    [McpServerTool(Name = "debug_set", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("Sets a variable, field or property of the stopped program to the value of a C# expression, such as order.Total to 0, to try a "
         + "fix or a case before resuming. Returns the new value.")]
     private Task<Variable> SetAsync(
@@ -126,7 +126,7 @@ public sealed class DebugResumeTool(DebugService debugger) : IMcpTool
 
     public string? Unavailable => DebugService.Unavailable;
 
-    [McpServerTool(Name = "debug_resume", Destructive = true)]
+    [McpServerTool(Name = "debug_resume", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("Resumes the program being debugged: Continue to the next breakpoint, StepOver, StepInto or StepOut; or Pause it while it runs. "
         + "Waits until it stops or exits, and returns its state as debug_start does. Continue on a running program just waits again.")]
     private Task<DebugState> ResumeAsync(
@@ -142,7 +142,8 @@ public sealed class DebugInspectTool(DebugService debugger) : IMcpTool
 
     public string? Unavailable => DebugService.Unavailable;
 
-    [McpServerTool(Name = "debug_inspect", ReadOnly = true)]
+    // Not read-only: an expression can call methods of the program.
+    [McpServerTool(Name = "debug_inspect", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("Inspects the stopped program: evaluates an expression in a frame, such as 'order.Total * 2' or 'items.Count'; or lists what a "
         + "variable contains, by the Reference of a variable from an earlier result; or else lists the locals of a frame.")]
     private Task<IReadOnlyList<Variable>> InspectAsync(
@@ -159,7 +160,7 @@ public sealed class DebugStopTool(DebugService debugger) : IMcpTool
 
     public string? Unavailable => DebugService.Unavailable;
 
-    [McpServerTool(Name = "debug_stop", Destructive = true, Idempotent = true)]
+    [McpServerTool(Name = "debug_stop", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
     [Description("Stops debugging: ends the program and the debugger.")]
     private async Task<string> StopAsync()
     {

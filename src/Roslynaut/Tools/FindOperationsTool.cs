@@ -11,7 +11,7 @@ public sealed class FindOperationsTool(WorkspaceService workspace, ResultCache c
 {
     public Delegate Handler => FindOperationsAsync;
 
-    [McpServerTool(Name = "find_operations", ReadOnly = true)]
+    [McpServerTool(Name = "find_operations", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Finds code by what it does rather than by name: the operations of a kind, such as Invocation, ObjectCreation, Throw, Await, "
         + "Lock, Using, Conversion, Literal or Coalesce, and optionally only those whose target matches a regex: the method called, the type "
         + "created or thrown, the type converted to, or else the operation's type. Compiler-generated ones, such as implicit conversions, count too. Paged.")]

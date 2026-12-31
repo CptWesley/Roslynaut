@@ -12,7 +12,7 @@ public sealed class SearchPatternTool(WorkspaceService workspace, ResultCache ca
 {
     public Delegate Handler => SearchPatternAsync;
 
-    [McpServerTool(Name = "search_pattern", ReadOnly = true)]
+    [McpServerTool(Name = "search_pattern", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Searches the text of the solution's C# files, including generated ones that are not on disk, with a regular expression; "
         + "within a file, a project or a symbol's declaration if asked. Returns each match, once per line it starts on, with its lines and context lines, numbered. Paged.")]
     private async Task<PagedResult<TextMatch>> SearchPatternAsync(

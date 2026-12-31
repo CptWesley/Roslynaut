@@ -9,7 +9,7 @@ public sealed class DocumentSymbolsTool(WorkspaceService workspace, ResultCache 
 {
     public Delegate Handler => GetDocumentSymbolsAsync;
 
-    [McpServerTool(Name = "document_symbols", ReadOnly = true)]
+    [McpServerTool(Name = "document_symbols", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Outlines a C# file: its types and their members (methods, properties, fields, events) with signatures and positions. Paged.")]
     private async Task<PagedResult<SymbolEntry>> GetDocumentSymbolsAsync(
         [Description(ToolDefaults.ProjectPath)] string projectPath,

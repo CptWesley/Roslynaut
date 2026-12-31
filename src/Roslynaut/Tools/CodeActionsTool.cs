@@ -9,7 +9,7 @@ public sealed class CodeActionsTool(WorkspaceService workspace, CodeActionServic
 {
     public Delegate Handler => FindCodeActionsAsync;
 
-    [McpServerTool(Name = "code_actions", ReadOnly = true)]
+    [McpServerTool(Name = "code_actions", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Lists the code fixes for the diagnostics at a position, line or selection and the refactorings available there, like an IDE's "
         + "light bulb: add a using, implement an interface, generate a method, extract a method from the selected statements, introduce a local for "
         + "the selected expression, fix a warning, and so on. Apply one with apply_code_action. Refactorings that need an IDE dialog are left out; "
@@ -50,7 +50,7 @@ public sealed class FixAllTool(WorkspaceService workspace, CodeActionService cod
 {
     public Delegate Handler => FixAllAsync;
 
-    [McpServerTool(Name = "fix_all", Destructive = true)]
+    [McpServerTool(Name = "fix_all", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Fixes every diagnostic with an id at once, in one file or in the whole solution, as an IDE's 'Fix all occurrences' does; "
         + "writes the changed files to disk and returns their paths.")]
     private async Task<ApplyCodeActionTool.AppliedCodeAction> FixAllAsync(
@@ -71,7 +71,7 @@ public sealed class ApplyCodeActionTool(WorkspaceService workspace, CodeActionSe
 {
     public Delegate Handler => ApplyCodeActionAsync;
 
-    [McpServerTool(Name = "apply_code_action", Destructive = true)]
+    [McpServerTool(Name = "apply_code_action", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Applies a code action that code_actions listed, by its id; writes the changed files to disk and returns their paths. "
         + "Ids hold until the code changes. An action whose title ends in '...' picks members, as an IDE would ask for in a dialog.")]
     private async Task<AppliedCodeAction> ApplyCodeActionAsync(

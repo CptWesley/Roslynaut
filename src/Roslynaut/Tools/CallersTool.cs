@@ -12,7 +12,7 @@ public sealed class CallersTool(WorkspaceService workspace, ResultCache cache) :
 {
     public Delegate Handler => FindCallersAsync;
 
-    [McpServerTool(Name = "callers", ReadOnly = true)]
+    [McpServerTool(Name = "callers", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Finds the members that call or use a symbol (incoming calls), each with the locations of its calls. "
         + "Calls through an interface or base member are included. Paged.")]
     private async Task<PagedResult<Caller>> FindCallersAsync(

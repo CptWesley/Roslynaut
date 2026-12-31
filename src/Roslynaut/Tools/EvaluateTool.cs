@@ -22,7 +22,7 @@ public sealed class EvaluateTool(WorkspaceService workspace, AssemblyLoader asse
 
     public string? Unavailable => NotAllowed;
 
-    [McpServerTool(Name = "evaluate", Destructive = true, OpenWorld = true)]
+    [McpServerTool(Name = "evaluate", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("Runs C# script code, such as an expression or a few statements, in a separate process that references the projects' current "
         + "code and their dependencies; returns what it wrote to the console and the value of its last expression.")]
     private async Task<Evaluation> EvaluateCodeAsync(

@@ -12,7 +12,7 @@ public sealed class ReferencesTool(WorkspaceService workspace, ResultCache cache
 {
     public Delegate Handler => FindReferencesAsync;
 
-    [McpServerTool(Name = "references", ReadOnly = true)]
+    [McpServerTool(Name = "references", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Finds all references to a symbol across the project or solution, with the member that contains each reference "
         + "and whether it reads, writes or calls the symbol. Paged.")]
     private async Task<PagedResult<ReferenceEntry>> FindReferencesAsync(

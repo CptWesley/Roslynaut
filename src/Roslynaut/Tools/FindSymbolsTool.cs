@@ -25,7 +25,7 @@ public sealed class FindSymbolsTool(WorkspaceService workspace, ResultCache cach
 {
     public Delegate Handler => FindSymbolsAsync;
 
-    [McpServerTool(Name = "find_symbols", ReadOnly = true)]
+    [McpServerTool(Name = "find_symbols", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Searches symbols (namespaces, types, members, parameters, locals) by name and structure (attribute, base type, type, "
         + "accessibility, modifiers) in the whole solution or within a scope. "
         + "Outer symbols come first. Paged.")]

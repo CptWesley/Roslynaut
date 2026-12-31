@@ -42,21 +42,17 @@ public class ProtocolTests : EndToEndTest
         Regex.Matches(instructions!, @"\b[a-z]+(?:_[a-z]+)+\b").Select(match => match.Value).Where(name => !tools.Contains(name)).Should().BeEmpty();
     }
 
-    // What a tool declares about itself reaches clients, which may ask before running a destructive one; what it leaves out stays unset.
+    // What a tool declares about itself reaches clients, which may ask before running a destructive one.
     [Test]
     public async Task Tools_CarryTheirAnnotations()
     {
         var tools = (await Server.Client.ListToolsAsync()).ToDictionary(tool => tool.Name, tool => tool.ProtocolTool.Annotations);
 
-        foreach (var (method, declared) in DeclaredTools())
+        foreach (var (_, declared) in DeclaredTools())
         {
-            var named = method.GetCustomAttributesData().Single(data => data.AttributeType == typeof(McpServerToolAttribute)).NamedArguments
-                .ToDictionary(argument => argument.MemberName, argument => argument.TypedValue.Value);
-            bool? Declared(string hint) => named.TryGetValue(hint, out var value) ? (bool)value! : null;
-            // A tool that declares none, such as run_tests, has no annotations.
             var annotations = tools[declared.Name!];
             (annotations?.ReadOnlyHint, annotations?.DestructiveHint, annotations?.IdempotentHint, annotations?.OpenWorldHint)
-                .Should().Be((Declared("ReadOnly"), Declared("Destructive"), Declared("Idempotent"), Declared("OpenWorld")), declared.Name);
+                .Should().Be((declared.ReadOnly, declared.Destructive, declared.Idempotent, declared.OpenWorld), declared.Name);
         }
 
         (tools["references"]!.ReadOnlyHint, tools["rename_symbol"]!.DestructiveHint, tools["format"]!.IdempotentHint, tools["definition"]!.OpenWorldHint)

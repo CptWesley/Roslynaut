@@ -19,7 +19,7 @@ public sealed class PackageContentsTool(NuGetService nuget) : IMcpTool
 {
     public Delegate Handler => GetPackageContentsAsync;
 
-    [McpServerTool(Name = "package_contents", ReadOnly = true)]
+    [McpServerTool(Name = "package_contents", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Downloads a NuGet package into the global packages folder and lists its files, with what reaches the build of a project that "
         + "references it: the MSBuild .props and .targets files restore imports, per target framework of the project, and its analyzers and "
         + "source generators. The files can be read from the package's directory.")]

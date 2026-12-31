@@ -8,7 +8,7 @@ public sealed class AssemblyAsmTool(AssemblyFinder finder, ResultCache cache, IC
 {
     public Delegate Handler => GetAsmAsync;
 
-    [McpServerTool(Name = "assembly_asm", ReadOnly = true)]
+    [McpServerTool(Name = "assembly_asm", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Disassembles the native code the JIT generates for types or methods of any .NET assembly, such as a build output or a NuGet package. "
         + JitDisassembler.ResultDescription)]
     private async Task<PagedResult<MethodAsm>> GetAsmAsync(

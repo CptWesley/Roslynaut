@@ -677,7 +677,7 @@ public sealed class ProcessEventsTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => ListenAsync;
 
-    [McpServerTool(Name = "process_events", Destructive = true, OpenWorld = true)]
+    [McpServerTool(Name = "process_events", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("Listens to a running .NET process, or a program or test project it starts with launch, for a while, and summarizes one kind of "
         + "runtime event. Exceptions: those thrown, by type and the method that threw them, with a message, the stack and where they were caught, "
         + "also those caught and logged nowhere. Logs: the Microsoft.Extensions.Logging messages from Debug up, without a restart (needs the "
@@ -728,7 +728,7 @@ public sealed class ProcessCpuTool(WorkspaceService workspace) : IMcpTool
 
     public Delegate Handler => SampleAsync;
 
-    [McpServerTool(Name = "process_cpu", Destructive = true, OpenWorld = true)]
+    [McpServerTool(Name = "process_cpu", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("Profiles where a running .NET process spends its time, as dotnet-trace's CPU sampling does: samples managed thread stacks for a "
         + "while and returns the threads by how busy they were, and the methods that run most, with their own share of the samples and their "
         + "share including what they call. Filters pick the threads that run a method and leave out samples, such as of waits; root gives the call "
@@ -779,7 +779,7 @@ public sealed class ProcessAllocationsTool(WorkspaceService workspace) : IMcpToo
 {
     public Delegate Handler => ProfileAsync;
 
-    [McpServerTool(Name = "process_allocations", Destructive = true, OpenWorld = true)]
+    [McpServerTool(Name = "process_allocations", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("Profiles what a running .NET process allocates, as dotnet-trace's gc-verbose profile does: for a while, samples allocations "
         + "with the runtime's allocation ticks, one about every 100 KB, and estimates the bytes by thread, by type and by the stack that allocated "
         + "them; and lists the types allocated that have a finalizer, which cost more than their bytes. For GC pressure: process_counters gives the "
@@ -805,7 +805,7 @@ public sealed class ProcessCountersTool : IMcpTool
 {
     public Delegate Handler => CountersAsync;
 
-    [McpServerTool(Name = "process_counters", ReadOnly = true)]
+    [McpServerTool(Name = "process_counters", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Reads the runtime counters of a running .NET process, as dotnet-counters does: CPU usage, working set, GC heap size and "
         + "collection counts, allocation rate, thread pool threads and queue length, lock contention, exceptions per second and more.")]
     private static Task<IReadOnlyList<ProcessTracing.CounterValue>> CountersAsync(

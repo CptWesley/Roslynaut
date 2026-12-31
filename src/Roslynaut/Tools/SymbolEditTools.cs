@@ -238,7 +238,7 @@ public sealed class ReplaceSymbolBodyTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => ReplaceAsync;
 
-    [McpServerTool(Name = "replace_symbol_body", Destructive = true)]
+    [McpServerTool(Name = "replace_symbol_body", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Replaces a symbol's whole declaration, such as a method with its signature, with new code; symbol_source returns the code "
         + "this replaces, from the start of its first line. Writes the file to disk.")]
     private async Task<EditResult> ReplaceAsync(
@@ -260,7 +260,7 @@ public sealed class InsertBeforeSymbolTool(WorkspaceService workspace) : IMcpToo
 {
     public Delegate Handler => InsertAsync;
 
-    [McpServerTool(Name = "insert_before_symbol", Destructive = true)]
+    [McpServerTool(Name = "insert_before_symbol", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Inserts code on new lines before a symbol's declaration and its documentation comment, such as a new member or a using. "
         + "Writes the file to disk.")]
     private async Task<EditResult> InsertAsync(
@@ -282,7 +282,7 @@ public sealed class InsertAfterSymbolTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => InsertAsync;
 
-    [McpServerTool(Name = "insert_after_symbol", Destructive = true)]
+    [McpServerTool(Name = "insert_after_symbol", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
     [Description("Inserts code on new lines after a symbol's declaration, such as a new member after an existing one. Writes the file to disk.")]
     private async Task<EditResult> InsertAsync(
         [Description(ToolDefaults.ProjectPath)] string projectPath,
@@ -303,7 +303,7 @@ public sealed class SafeDeleteSymbolTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => DeleteAsync;
 
-    [McpServerTool(Name = "safe_delete_symbol", Destructive = true)]
+    [McpServerTool(Name = "safe_delete_symbol", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("Deletes a symbol's declaration, but only if nothing else references it; otherwise deletes nothing and returns the references, "
         + "or the code that would no longer compile without it, such as the uses of an implicit conversion, or the lines under #if that the load "
         + "leaves out and that have its name. "

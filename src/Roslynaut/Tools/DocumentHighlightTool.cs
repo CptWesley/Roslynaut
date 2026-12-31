@@ -10,7 +10,7 @@ public sealed class DocumentHighlightTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => HighlightDocumentAsync;
 
-    [McpServerTool(Name = "document_highlight", ReadOnly = true)]
+    [McpServerTool(Name = "document_highlight", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Finds where the symbol at a position occurs in that same file, in order: its declarations, reads, writes and calls.")]
     private async Task<IEnumerable<ReferencesTool.ReferenceEntry>> HighlightDocumentAsync(
         [Description(ToolDefaults.ProjectPath)] string projectPath,

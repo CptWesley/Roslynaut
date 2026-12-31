@@ -9,7 +9,7 @@ public sealed class ImplementationsTool(WorkspaceService workspace, ResultCache 
 {
     public Delegate Handler => FindImplementationsAsync;
 
-    [McpServerTool(Name = "implementations", ReadOnly = true)]
+    [McpServerTool(Name = "implementations", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Finds what implements or overrides a symbol: the types implementing an interface, the members implementing an interface member, "
         + "and the overrides of an abstract or virtual member. Paged.")]
     private async Task<PagedResult<SymbolEntry>> FindImplementationsAsync(

@@ -23,7 +23,7 @@ public sealed class PackageWhyTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => ExplainPackageAsync;
 
-    [McpServerTool(Name = "package_why", ReadOnly = true)]
+    [McpServerTool(Name = "package_why", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Explains why a NuGet package is in the project's dependency graph, from what restore resolved: each chain of dependencies "
         + "from a direct dependency of the project down to the package, per target framework, with resolved versions; and restore's warnings "
         + "and errors about it, such as downgrades (NU1605), version conflicts (NU1107) or vulnerabilities (NU1901-NU1904). Empty if nothing depends on it.")]

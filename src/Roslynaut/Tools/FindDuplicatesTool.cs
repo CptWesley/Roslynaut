@@ -13,7 +13,7 @@ public sealed class FindDuplicatesTool(WorkspaceService workspace) : IMcpTool
 
     public Delegate Handler => FindCopiesAsync;
 
-    [McpServerTool(Name = "find_duplicates", ReadOnly = true)]
+    [McpServerTool(Name = "find_duplicates", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Finds copied code in the solution's C# files: runs of at least minStatements statements in a row that occur more than once, "
         + "word for word or with other names and literals (Renamed), each run as long as the copies agree, with the files, lines and members "
         + "of every copy, the most code first. Before a refactoring, or to find every copy of code a bug was just fixed in. Generated files "

@@ -27,7 +27,7 @@ public sealed class PackageInfoTool(NuGetService nuget) : IMcpTool
 {
     public Delegate Handler => DescribePackageAsync;
 
-    [McpServerTool(Name = "package_info", ReadOnly = true)]
+    [McpServerTool(Name = "package_info", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Describes a NuGet package from the project's package sources without downloading it: its versions, newest first, and for one version "
         + "its description, license, deprecation, known vulnerabilities, the target frameworks it has dependencies for, the nearest of those "
         + "for each of the project's target frameworks, and its dependencies there.")]

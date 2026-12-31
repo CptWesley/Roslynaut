@@ -11,7 +11,7 @@ public sealed class RegexTestTool : IMcpTool
 
     public Delegate Handler => Test;
 
-    [McpServerTool(Name = "regex_test", ReadOnly = true, Idempotent = true)]
+    [McpServerTool(Name = "regex_test", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Runs a .NET regular expression against sample inputs, as System.Text.RegularExpressions.Regex does, not another engine's "
         + "dialect: whether each input matches, each match with its position and its groups by number and name, and with replacement what "
         + "Regex.Replace returns. For writing or checking a pattern before it goes into code, such as into [GeneratedRegex]; no evaluate needed.")]

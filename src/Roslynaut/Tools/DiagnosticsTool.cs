@@ -24,7 +24,7 @@ public sealed class DiagnosticsTool(WorkspaceService workspace, ResultCache cach
 {
     public Delegate Handler => GetDiagnosticsAsync;
 
-    [McpServerTool(Name = "diagnostics", ReadOnly = true, OpenWorld = true)]
+    [McpServerTool(Name = "diagnostics", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Returns compiler and analyzer diagnostics (errors first) for the whole project/solution or a single file, "
         + "with the severities the project's .editorconfig and build settings give them; for a project that did not load, such as one "
         + "whose restore failed, the MSBuild errors that say why; and warnings where the server's compiler is older than the SDK's: options it "

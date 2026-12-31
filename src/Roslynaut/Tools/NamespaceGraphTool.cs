@@ -12,7 +12,7 @@ public sealed class NamespaceGraphTool(WorkspaceService workspace) : IMcpTool
 
     public Delegate Handler => GetGraphAsync;
 
-    [McpServerTool(Name = "namespace_graph", ReadOnly = true)]
+    [McpServerTool(Name = "namespace_graph", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Maps which namespaces of the solution's source use which others, as an architecture view: each dependency with how many types "
         + "of one use types of the other, and examples; and the cycles, groups of namespaces that depend on each other, which break layering. "
         + "project_graph shows the same between projects.")]

@@ -9,7 +9,7 @@ public sealed class SymbolIlTool(WorkspaceService workspace, AssemblyLoader asse
 {
     public Delegate Handler => GetIlAsync;
 
-    [McpServerTool(Name = "symbol_il", ReadOnly = true)]
+    [McpServerTool(Name = "symbol_il", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Compiles the declaring project from its current source and disassembles a type, method, property or event declared in it to IL; "
         + "one of a referenced assembly, such as a package's, from that assembly. " + IlDisassembler.ResultDescription)]
     private async Task<PagedResult<MethodIL>> GetIlAsync(

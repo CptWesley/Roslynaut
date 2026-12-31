@@ -10,7 +10,7 @@ public sealed class CompletionTool(WorkspaceService workspace, ResultCache cache
 {
     public Delegate Handler => GetCompletionsAsync;
 
-    [McpServerTool(Name = "completion", ReadOnly = true)]
+    [McpServerTool(Name = "completion", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Lists what can be written at a position, as an IDE's completion list does: the members after a dot, or the locals, "
         + "parameters, members, types and keywords in scope there. A filter keeps the list short. Paged.")]
     private async Task<PagedResult<CompletionEntry>> GetCompletionsAsync(

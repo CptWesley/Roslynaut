@@ -15,7 +15,7 @@ public sealed partial class RunTestsTool(WorkspaceService workspace, PdbService 
 
     public Delegate Handler => RunAsync;
 
-    [McpServerTool(Name = "run_tests")]
+    [McpServerTool(Name = "run_tests", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("Builds and runs tests with dotnet test, and returns the counts, the failures with their messages and stack traces, and the skipped "
         + "and inconclusive tests with the reason (at most 50 each). "
         + "Works with VSTest and, where global.json opts into it, Microsoft.Testing.Platform. When the build fails, BuildErrors says why. Output is "

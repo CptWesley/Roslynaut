@@ -9,7 +9,7 @@ public sealed class AssemblySourcesTool(WorkspaceService workspace, AssemblyLoad
 {
     public Delegate Handler => ListAsync;
 
-    [McpServerTool(Name = "assembly_sources", ReadOnly = true, OpenWorld = true)]
+    [McpServerTool(Name = "assembly_sources", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Lists the source files of any .NET assembly, such as a build output or a NuGet package, from its PDB, which comes from "
         + "next to the assembly, from inside it, or from the Microsoft or NuGet symbol server. With a name, member or symbol, also returns their original source: embedded in the PDB, from disk, or "
         + "through SourceLink from the repository at the commit it was built from; Verified tells whether a file has the checksum the PDB records. "

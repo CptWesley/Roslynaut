@@ -245,7 +245,7 @@ public sealed class ProcessCallsTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => CountAsync;
 
-    [McpServerTool(Name = "process_calls", Destructive = true, OpenWorld = true)]
+    [McpServerTool(Name = "process_calls", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = true)]
     [Description("Runs a built program for a while and counts how often methods of the libraries it uses are called, per thread: in all, per "
         + "second, and per call of a marker method, such as one that runs a frame or a game day. Where process_cpu estimates time, this counts "
         + "calls exactly; each counted call costs a few nanoseconds more. It runs copies of the libraries' build output with a counter added "

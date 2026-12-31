@@ -36,6 +36,20 @@ public class McpServerServiceTests
         CavemanDescriptions.Text.Keys.Except(texts).Should().BeEmpty("no description has this text any more");
     }
 
+    // Clients take a hint that is left out for its worst case: destructive, not idempotent and open world.
+    [Test]
+    public async Task Tools_StateEveryAnnotation()
+    {
+        await using var services = Program.Services();
+        foreach (var (tool, _) in services.GetRequiredService<McpServerService>().Tools)
+        {
+            var (name, hints) = (tool.ProtocolTool.Name, tool.ProtocolTool.Annotations);
+            new[] { hints?.ReadOnlyHint, hints?.DestructiveHint, hints?.IdempotentHint, hints?.OpenWorldHint }.Should().NotContainNulls(name);
+            if (hints!.ReadOnlyHint == true)
+                (hints.DestructiveHint, hints.IdempotentHint).Should().Be((false, true), $"{name} is read-only");
+        }
+    }
+
     [TestCase("Finds references. Then more.", ExpectedResult = "Finds references.")]
     [TestCase("A name, e.g. 'Order.Submit'. More.", ExpectedResult = "A name, e.g. 'Order.Submit'.")]
     [TestCase("One sentence, i.e. no more", ExpectedResult = "One sentence, i.e. no more")]

@@ -10,7 +10,7 @@ public sealed partial class ResolveStackTraceTool(WorkspaceService workspace, As
 {
     public Delegate Handler => ResolveTraceAsync;
 
-    [McpServerTool(Name = "resolve_stack_trace", ReadOnly = true, OpenWorld = true)]
+    [McpServerTool(Name = "resolve_stack_trace", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Maps a .NET stack trace, such as from an exception's ToString(), a log, a test failure or CI output, to the solution's current source: "
         + "per frame, the symbol path of the member it ran in, where compiler-generated frames name their method (an async or iterator MoveNext, "
         + "a lambda's <>c__DisplayClass, a local function's <Method>g__Local), and its file and line with the text of that line. A frame without "

@@ -17,7 +17,7 @@ public sealed class PackageLicensesTool(WorkspaceService workspace, ResultCache 
 {
     public Delegate Handler => ListLicensesAsync;
 
-    [McpServerTool(Name = "package_licenses", ReadOnly = true)]
+    [McpServerTool(Name = "package_licenses", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Lists the license of every NuGet package the projects resolved, transitive ones included, from what restore wrote and the packages' "
         + "own metadata in the packages folders, without network access. Paged.")]
     private async Task<PagedResult<PackageLicense>> ListLicensesAsync(

@@ -13,7 +13,7 @@ public sealed class InlayHintsTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => HintLinesAsync;
 
-    [McpServerTool(Name = "inlay_hints", ReadOnly = true)]
+    [McpServerTool(Name = "inlay_hints", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Returns lines of a file with the hints an IDE shows inline, as /*...*/ comments: the type inferred for var and for lambda "
         + "parameters, and the parameter names of literal and new arguments. Each line starts with its number.")]
     private async Task<string> HintLinesAsync(

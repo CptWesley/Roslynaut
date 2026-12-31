@@ -2,7 +2,11 @@
 
 Every release of the [Roslynaut](https://www.nuget.org/packages/Roslynaut/) package, newest first. The entry of the latest version is also its `PackageReleaseNotes` in `src/Roslynaut/Roslynaut.csproj`, which nuget.org shows.
 
-## 0.5.0 (unreleased)
+## 0.5.1 (unreleased)
+
+- Every tool states all four MCP annotations: readOnlyHint, destructiveHint, idempotentHint and openWorldHint. Most left some out, which clients read as destructive and open to the network, as for run_tests, which had none. Some were wrong: debug_inspect said it was read-only, but its expressions can call methods of the program; process_dump said it was not destructive, but it overwrites the file at path; insert_before_symbol and insert_after_symbol said they were destructive, but they only add code.
+
+## 0.5.0 (2026-12-16)
 
 - Loading a solution builds a project once more, on its own, when its design-time build throws while the projects build in parallel, as Buildalyzer now and then does. The whole load failed, and the tool call with it.
 - A tool that fails with an AggregateException holding one exception, as parallel code throws, reports that exception's type and message. It reported "AggregateException: One or more errors occurred." with the cause in parentheses.

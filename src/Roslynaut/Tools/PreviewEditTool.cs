@@ -15,7 +15,7 @@ public sealed class PreviewEditTool(WorkspaceService workspace) : IMcpTool
 {
     public Delegate Handler => PreviewEditAsync;
 
-    [McpServerTool(Name = "preview_edit", ReadOnly = true)]
+    [McpServerTool(Name = "preview_edit", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Shows what edits would break before making them: applies text replacements in memory only, and returns the errors and "
         + "warnings they would introduce and resolve, in the edited projects and in the projects that depend on them. Nothing is written.")]
     private async Task<Preview> PreviewEditAsync(

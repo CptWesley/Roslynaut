@@ -11,7 +11,7 @@ public sealed class PackageSearchTool(NuGetService nuget) : IMcpTool
 {
     public Delegate Handler => SearchPackagesAsync;
 
-    [McpServerTool(Name = "package_search", ReadOnly = true)]
+    [McpServerTool(Name = "package_search", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Searches the project's NuGet package sources, as its nuget.config sets them, for packages by keywords or id. "
         + "Returns each package's latest version, description, authors, total downloads and whether its id prefix is verified. Paged.")]
     private Task<PagedResult<PackageSearchResult>> SearchPackagesAsync(

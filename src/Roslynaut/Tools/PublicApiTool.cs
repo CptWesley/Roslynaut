@@ -146,7 +146,7 @@ public sealed class PublicApiTool(WorkspaceService workspace, ResultCache cache)
 {
     public Delegate Handler => GetPublicApiAsync;
 
-    [McpServerTool(Name = "public_api", ReadOnly = true)]
+    [McpServerTool(Name = "public_api", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("Lists the public API of a project, as other assemblies see it: its public and protected types, with their base types and "
         + "interfaces, and members, with their full signatures, one line each and sorted. To compare it with an earlier version, use api_diff. Paged.")]
     private async Task<PagedResult<string>> GetPublicApiAsync(
@@ -167,7 +167,7 @@ public sealed class ApiDiffTool(WorkspaceService workspace, AssemblyFinder finde
 {
     public Delegate Handler => DiffAsync;
 
-    [McpServerTool(Name = "api_diff", ReadOnly = true)]
+    [McpServerTool(Name = "api_diff", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
     [Description("Compares the public API of a project's current source with an earlier build of it, such as the last released version of its "
         + "NuGet package or a build output: the lines of public_api that were removed or changed, which can break callers, and those that were "
         + "added. A changed signature shows as one removed and one added line.")]
