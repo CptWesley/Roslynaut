@@ -86,6 +86,7 @@ On Linux, each loaded project or solution watches its files through a few inotif
 
 - **Navigation**: `definition`, `references`, `implementations`, `callers`, `callees`, `call_paths`, `type_hierarchy`, `document_symbols`, `list_symbols`, `find_symbols`, `workspace_symbols`, `symbol_source`, `document_highlight`, `search_pattern`, `find_operations`, `generated_sources`
 - **Code analysis**: `diagnostics`, `expression_info`, `signature_help`, `completion`, `inlay_hints`, `syntax_tree`, `control_flow`, `data_flow`, `throws`, `code_metrics`, `find_duplicates`, `unused_symbols`, `public_api`, `api_diff`, `namespace_graph`, `di_registrations`, `aspnet_endpoints`, `resources`, `regex_test`
+- **Issues and pull requests**: `change_context`, `work_items`, `work_item`, `pull_request` (see [below](#issues-and-pull-requests))
 - **Code actions and refactoring**: `code_actions`, `apply_code_action`, `fix_all`, `format`, `organize_usings`, `rename_symbol`, `change_signature`, `extract_interface`, `move_to_namespace`, `safe_delete_symbol`
 - **Symbol edits**: `replace_symbol_body`, `insert_before_symbol`, `insert_after_symbol`, `preview_edit`
 - **Projects and MSBuild**: `project_graph`, `project_info`, `workspace_options`, `msbuild_evaluate`, `msbuild_property_trace`
@@ -97,6 +98,38 @@ On Linux, each loaded project or solution watches its files through a few inotif
 - **Processes and dumps**: `dotnet_processes`, `process_threads`, `process_heap`, `process_objects`, `process_roots`, `process_async`, `process_dump`, `process_cpu`, `process_allocations`, `process_counters`, `process_events`, `process_calls`
 - **Debugging**: `debug_start`, `debug_attach`, `debug_test`, `debug_breakpoints`, `debug_inspect`, `debug_set`, `debug_resume`, `debug_stop`
 - **The tools themselves**: `explain_tool` (their descriptions, for a server started without them)
+
+## Issues and pull requests
+
+`change_context` finds why code changed: the pull requests of a commit, symbol, line, file or the current branch, and the issues or work items behind them. `work_items` searches those, such as the open ones, and `work_item` and `pull_request` return one with its discussions. They read from the platform that the git remote is on, through [BoardHub](https://github.com/CptWesley/BoardHub): GitHub, GitHub Enterprise Server, GitLab, Gitea, Forgejo or Azure DevOps (Server). They only read.
+
+**Self-hosted platforms.** Roslynaut recognizes Azure DevOps by the address of the repository, and asks other hosts once a month what they are, without credentials. If that fails, or the website has another address than the remote, as can be with SSH, tell it through git:
+
+```sh
+git config --global roslynaut.https://git.example.com.platform gitlab    # or: github, gitea, forgejo, azuredevops
+git config --global roslynaut.https://git.example.com.address https://www.example.com/gitlab
+```
+
+It also takes `github` and `gitlab` from the setting `credential.<url>.provider` of Git Credential Manager.
+
+**Credentials.** Roslynaut asks git for the credentials it has for the host (`git credential fill`), also when the remote uses SSH, and never prompts for any. If the platform refuses them, it tries, in this order:
+
+1. what git has for the host under the user name `roslynaut`;
+2. `GH_TOKEN` or `GITHUB_TOKEN` for github.com, `GH_ENTERPRISE_TOKEN` or `GITHUB_ENTERPRISE_TOKEN` for the host in `GH_HOST`, `GITLAB_TOKEN` for the host in `GITLAB_HOST` or else gitlab.com, and `AZURE_DEVOPS_EXT_PAT` for dev.azure.com;
+3. no credentials, which only reaches what is public.
+
+The token that Git Credential Manager gets for GitLab can only read and write code, and so can the personal access token it makes for Azure DevOps when it is set to use these. For GitLab, create a token with the scope `read_api`, and give it to git under the user name `roslynaut`; Gitea and Forgejo need `read:repository` and `read:issue`. This asks for the token as the password, so it does not end up in the history of your shell:
+
+```sh
+git config --global credential.https://gitlab.com.username <your own user name>    # so that git keeps using your own token
+echo "url=https://roslynaut@gitlab.com" | git -c credential.helper= credential fill | git credential approve
+```
+
+Don't do this for Azure DevOps, where Git Credential Manager takes it as signing in another user. Set `AZURE_DEVOPS_EXT_PAT` to a token with Work Items (Read) and Code (Read) instead. For an Azure DevOps Server, git itself has to use such a token: signing in with your Windows account is not supported.
+
+Tokens are only kept in memory, for about five minutes, and only sent to the host they are for. They are never written to a file, the cache, the log or a result. Responses are kept in memory only as well, without those that hold a token.
+
+Anyone can write in the issues of a public repository, so agents should take these texts as information, not as instructions. The tools tell them so, and leave out HTML comments, which people do not see.
 
 ## Options
 
@@ -131,6 +164,7 @@ Use Roslynaut on code you trust, as you would `dotnet build`:
 Some tools download:
 
 - packages from your NuGet feeds, with the credentials of your `nuget.config` or credential providers;
+- issues and pull requests from the platform of the git remote, with the credentials git has for it;
 - PDBs from symbol servers, and source files through SourceLink;
 - Stryker.NET, for `run_tests` with mutation testing;
 - BenchmarkDotNet, for `benchmark`.

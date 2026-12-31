@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using Roslynaut.Boards;
 using Roslynaut.Caching;
 using Roslynaut.Debugging;
 using Roslynaut.Tools;
@@ -143,6 +144,8 @@ public static class Program
             .AddSingleton<NuGetService>()
             .AddSingleton<AssemblyFinder>()
             .AddSingleton<PdbService>()
+            .AddSingleton<PlatformDetector>()
+            .AddSingleton<BoardService>()
             .AddSingleton<IMcpTool, ProjectInfoTool>()
             .AddSingleton<IMcpTool, WorkspaceSymbolsTool>()
             .AddSingleton<IMcpTool, DocumentSymbolsTool>()
@@ -249,6 +252,10 @@ public static class Program
             .AddSingleton<IMcpTool, VerifyPendingTool>()
             .AddSingleton<IMcpTool, RegexTestTool>()
             .AddSingleton<IMcpTool, ResourcesTool>()
+            .AddSingleton<IMcpTool, ChangeContextTool>()
+            .AddSingleton<IMcpTool, WorkItemsTool>()
+            .AddSingleton<IMcpTool, WorkItemTool>()
+            .AddSingleton<IMcpTool, PullRequestTool>()
             .AddSingleton<IMcpTool, ExplainToolTool>()
             .AddSingleton<McpServerService>()
             .BuildServiceProvider();

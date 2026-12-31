@@ -12,6 +12,10 @@
     <RollForward>Major</RollForward>
     <Version>0.5.1</Version>
     <PackageReleaseNotes>
+- change_context tells why code changed, from outside the code: the pull requests of a commit, of the commits that last changed a symbol, line or file, or of the current branch, with the issues or work items behind them, their parents, descriptions and discussions. It reads them from GitHub, GitHub Enterprise Server, GitLab, Gitea, Forgejo or Azure DevOps, whichever the git remote is on.
+- work_items searches and lists the issues or work items there, such as the open ones; work_item and pull_request return one with its discussions and what it is linked to.
+- These tools use the credentials git has for the host, never prompt for any, and keep them in memory only. They recognize self-hosted platforms by asking the host, or by the git setting roslynaut.&lt;url&gt;.platform: see the README.
+- symbol_source with history gives the full hashes of the commits, which every platform's API takes. It gave abbreviated ones, which some refuse, such as Azure DevOps'.
 - Every tool states all four MCP annotations: readOnlyHint, destructiveHint, idempotentHint and openWorldHint. Most left some out, which clients read as destructive and open to the network, as for run_tests, which had none. Some were wrong: debug_inspect said it was read-only, but its expressions can call methods of the program; process_dump said it was not destructive, but it overwrites the file at path; insert_before_symbol and insert_after_symbol said they were destructive, but they only add code.
     </PackageReleaseNotes>
     <Authors>Wesley Baartman</Authors>
@@ -41,6 +45,7 @@
 
   <ItemGroup>
     <PackageReference Include="BitFaster.Caching" Version="2.6.1" />
+    <PackageReference Include="BoardHub" Version="1.0.0-preview.1" />
     <PackageReference Include="Buildalyzer" Version="9.0.0" />
     <PackageReference Include="ICSharpCode.Decompiler" Version="11.1.0.9782" />
     <PackageReference Include="LiteDB" Version="5.0.21" />

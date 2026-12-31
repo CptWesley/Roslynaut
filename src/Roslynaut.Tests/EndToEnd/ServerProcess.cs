@@ -18,6 +18,9 @@ internal sealed class ServerProcess : IAsyncDisposable
 
     public McpClient Client { get; }
 
+    /// <summary>The last lines the server wrote to standard error.</summary>
+    public string Log => string.Join('\n', _log);
+
     public static Task<ServerProcess> StartAsync(Dictionary<string, string?>? environment = null, params string[] arguments) =>
         StartAsync(DotnetCli.Executable, ["exec", Path.Combine(AppContext.BaseDirectory, "Roslynaut.dll"), "--protocol", "stdio", .. arguments], environment);
 

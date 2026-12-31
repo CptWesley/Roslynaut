@@ -28,6 +28,7 @@ public class SymbolHistoryTests
             var history = await SymbolSourceTool.HistoryAsync(new("int Calc.Add(int, int)", new(file, 3, 5, ""), "    int Add(int a, int b) => checked(a + b);"), 10, CancellationToken.None);
 
             history.Select(commit => (commit.Message, commit.Author)).Should().Equal(("Check overflow", "Ann"), ("Add Calc", "Ann"));
+            history.Should().OnlyContain(commit => commit.Hash.Length == 40);
             history[0].Diff.Should().Contain("+    int Add(int a, int b) => checked(a + b);");
         }
         finally

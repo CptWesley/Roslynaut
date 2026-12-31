@@ -19,6 +19,10 @@ BitFaster.Caching
   https://github.com/bitfaster/BitFaster.Caching
   Copyright (c) 2020 Alex Peck
 
+BoardHub
+  https://github.com/CptWesley/BoardHub
+  Copyright (c) 2026 Wesley Baartman
+
 Buildalyzer, Buildalyzer.Logger
   https://github.com/phmonte/Buildalyzer
   Copyright (c) Dave Glick

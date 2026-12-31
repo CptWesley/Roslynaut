@@ -4,6 +4,10 @@ Every release of the [Roslynaut](https://www.nuget.org/packages/Roslynaut/) pack
 
 ## 0.5.1 (unreleased)
 
+- change_context tells why code changed, from outside the code: the pull requests of a commit, of the commits that last changed a symbol, line or file, or of the current branch, with the issues or work items behind them, their parents, descriptions and discussions. It reads them from GitHub, GitHub Enterprise Server, GitLab, Gitea, Forgejo or Azure DevOps, whichever the git remote is on.
+- work_items searches and lists the issues or work items there, such as the open ones; work_item and pull_request return one with its discussions and what it is linked to.
+- These tools use the credentials git has for the host, never prompt for any, and keep them in memory only. They recognize self-hosted platforms by asking the host, or by the git setting roslynaut.<url>.platform: see the README.
+- symbol_source with history gives the full hashes of the commits, which every platform's API takes. It gave abbreviated ones, which some refuse, such as Azure DevOps'.
 - Every tool states all four MCP annotations: readOnlyHint, destructiveHint, idempotentHint and openWorldHint. Most left some out, which clients read as destructive and open to the network, as for run_tests, which had none. Some were wrong: debug_inspect said it was read-only, but its expressions can call methods of the program; process_dump said it was not destructive, but it overwrites the file at path; insert_before_symbol and insert_after_symbol said they were destructive, but they only add code.
 
 ## 0.5.0 (2026-12-16)
